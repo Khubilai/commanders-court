@@ -269,6 +269,31 @@ body {
   background: linear-gradient(to top, rgba(0,0,0,0.68) 0%, rgba(0,0,0,0.16) 55%, rgba(0,0,0,0.06) 100%);
   pointer-events: none;
 }
+.pt-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 45%, transparent);
+  cursor: help;
+  user-select: none;
+  flex-shrink: 0;
+  transition: border-color 120ms ease;
+}
+.pt-badge:hover {
+  border-color: var(--primary);
+}
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {

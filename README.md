@@ -6,7 +6,7 @@ Upload or paste any Commander decklist (Moxfield, Archidekt, MTGO, Arena, or CSV
 
 ## Features
 
-- **Commander & Creature Court**: Your Commander is your playable character; every **Creature (Summon)** spell in the deck joins your court as a minion with core statistics (`Might`, `Cunning`, `Charisma`, `Arcana`, `Greed`).
+- **Commander & Creature Court**: Your Commander is your playable character; every **Creature (Summon)** spell in the deck joins your court as a minion with its authentic Magic **Power & Toughness (`P/T`)** stats modified live by permanent and temporary traits.
 - **Permanent & Temporary Traits**: Traits modify core stats and drive dynamic interpersonal chemistry (e.g., *Feeble*, *Greedy*, *Reckless*, *Perfectionist*, plus temporary conditions that come and go like *Asking "Pay the {1}?"*, *3/3 Elk*, *Skullclamped*, *Greaves Zoomies*, and *Boardwipe Paranoid*).
 - **-100 to +100 Opinion System**: Every minion's opinion of you—and of their fellow creatures in the 99—is calculated live with an itemized Crusader Kings-style breakdown of tribal kinship, mana identity, trait clashes/synergies, court appointments, and recent memories.
 - **Spells as Funny Dynamic Events**: Non-creature cards in your deck drive turn-by-turn narrative events featuring your minions, trait-unlocked choices, Stress checks, and autonomous court drama (gossip, feuds, gifts, and mutiny plots).

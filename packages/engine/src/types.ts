@@ -1,6 +1,6 @@
 export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
 
-export type StatKey = 'might' | 'cunning' | 'charisma' | 'arcana' | 'greed';
+export type StatKey = 'power' | 'toughness';
 
 export type CardCategory =
   | 'creature'
@@ -29,12 +29,16 @@ export type Stats = Record<StatKey, number>;
 export interface StatSource {
   label: string;
   delta: number;
+  kind?: 'base' | 'override' | 'mod';
 }
 
 export interface EffectiveStat {
+  printed: number;
   base: number;
   mod: number;
   total: number;
+  overridden: boolean;
+  printedText?: string | null;
   sources: StatSource[];
 }
 
@@ -48,6 +52,7 @@ export interface TraitDef {
   icon: string;
   defaultDuration?: number;
   stats?: Partial<Stats>;
+  baseOverride?: Partial<Stats>;
   sameOpinion?: number;
   likes?: Record<string, number>;
   dislikes?: Record<string, number>;
@@ -75,6 +80,8 @@ export interface CardDbEntry {
   cmdr?: boolean;
   manaCost?: string | null;
   stats?: Stats;
+  printedPower?: string | null;
+  printedToughness?: string | null;
   traits?: string[];
 }
 
@@ -90,6 +97,8 @@ export interface ClassifiedCard {
   imageUrl?: string | null;
   manaCost?: string | null;
   stats: Stats | null;
+  printedPower?: string | null;
+  printedToughness?: string | null;
   traits: string[] | null;
 }
 
@@ -132,6 +141,8 @@ export interface Entity {
   imageUrl: string | null;
   manaCost: string | null;
   baseStats: Stats;
+  printedPower?: string | null;
+  printedToughness?: string | null;
   permTraits: string[];
   tempTraits: TempTrait[];
   memories: Memory[];

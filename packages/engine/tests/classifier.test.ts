@@ -2,13 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { classifyCard } from '../src/classifier.js';
 
 describe('classifyCard', () => {
-  it('classifies known creatures from CARD_DB with stats and traits', () => {
+  it('classifies known creatures from CARD_DB with exact Power/Toughness and traits', () => {
     const card = classifyCard('Krenko, Mob Boss');
     expect(card.cat).toBe('creature');
     expect(card.cmdr).toBe(true);
     expect(card.colors).toEqual(['R']);
-    expect(card.stats).not.toBeNull();
+    expect(card.stats).toEqual({ power: 3, toughness: 3 });
     expect(card.traits).toContain('reckless');
+
+    const birds = classifyCard('Birds of Paradise');
+    expect(birds.stats).toEqual({ power: 0, toughness: 1 });
   });
 
   it('never classifies non-creature cards as Court creatures', () => {
@@ -36,7 +39,7 @@ describe('classifyCard', () => {
     expect(unknown.cat).toBe('sorcery');
   });
 
-  it('checks only the front face of double-faced cards from Scryfall data', () => {
+  it('checks only the front face of double-faced cards from Scryfall data and parses P/T', () => {
     const frontLandBackCreature = classifyCard('Test DFC', null, {
       name: 'Mystic Shrine // Awakened Elemental',
       type_line: 'Land // Creature — Elemental',
@@ -48,11 +51,11 @@ describe('classifyCard', () => {
       name: 'Fable Keeper // Song of Tales',
       type_line: 'Legendary Creature — Human Bard // Enchantment',
       color_identity: ['W', 'U'],
-      power: '2',
-      toughness: '3',
       card_faces: [
         {
           mana_cost: '{1}{W}{U}',
+          power: '2',
+          toughness: '3',
           image_uris: {
             art_crop: 'https://example.com/art.jpg',
             normal: 'https://example.com/normal.jpg',
@@ -65,5 +68,17 @@ describe('classifyCard', () => {
     expect(frontCreatureBackEnchantment.artUrl).toBe('https://example.com/art.jpg');
     expect(frontCreatureBackEnchantment.imageUrl).toBe('https://example.com/normal.jpg');
     expect(frontCreatureBackEnchantment.manaCost).toBe('{1}{W}{U}');
+    expect(frontCreatureBackEnchantment.stats).toEqual({ power: 2, toughness: 3 });
+
+    const starCreature = classifyCard('Tarmogoyf', null, {
+      name: 'Tarmogoyf',
+      type_line: 'Creature — Lhurgoyf',
+      color_identity: ['G'],
+      power: '*',
+      toughness: '1+*',
+    });
+    expect(starCreature.stats).toEqual({ power: 0, toughness: 1 });
+    expect(starCreature.printedPower).toBe('*');
+    expect(starCreature.printedToughness).toBe('1+*');
   });
 });
