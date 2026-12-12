@@ -103,6 +103,8 @@ export function mountLegacyCourt(): () => void {
     typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io') ? false : null;
   const loadedArtUrls = new Set<string>();
   const loadedCardUrls = new Set<string>();
+  const inlinedImages = new Map<string, string>();
+  const inFlightInlinedImages = new Map<string, Promise<number>>();
   const wiredImages = new WeakSet<HTMLImageElement>();
 
   async function detectApiAvailability(): Promise<boolean> {
@@ -123,6 +125,50 @@ export function mountLegacyCourt(): () => void {
     }
     apiAvailable = false;
     return false;
+  }
+
+  async function fetchInlinedImages(names: string[], version: 'art_crop' | 'normal'): Promise<number> {
+    const missing = [...new Set(names.map((n) => n.trim()).filter(Boolean))].filter(
+      (n) => !inlinedImages.has(`${version}:${n.toLowerCase()}`),
+    );
+    if (missing.length === 0) return 0;
+
+    const batchKey = `${version}:${missing.map((n) => n.toLowerCase()).join('|')}`;
+    const existing = inFlightInlinedImages.get(batchKey);
+    if (existing) return existing;
+
+    const req = (async () => {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 12000);
+      try {
+        const resp = await fetch('./api/cards/images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ names: missing, version }),
+          signal: ac.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) return 0;
+        const json = (await resp.json()) as { images?: Record<string, string> };
+        const entries = Object.entries(json.images ?? {});
+        let added = 0;
+        for (const [key, dataUrl] of entries) {
+          if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+            inlinedImages.set(`${version}:${key.toLowerCase()}`, dataUrl);
+            added++;
+          }
+        }
+        return added;
+      } catch {
+        clearTimeout(timer);
+        return 0;
+      } finally {
+        inFlightInlinedImages.delete(batchKey);
+      }
+    })();
+
+    inFlightInlinedImages.set(batchKey, req);
+    return req;
   }
 
   function handleCardImageLoad(img: HTMLImageElement): void {
@@ -323,14 +369,18 @@ export function mountLegacyCourt(): () => void {
 
   function getCardArtSources(card: CardLike): { src: string; fallback: string | null } | null {
     if (!card?.name) return null;
-    const direct = getDirectScryfallImageUrl(card.name, 'art_crop', card.artUrl);
-    if (apiAvailable !== false) {
+    const inlined = inlinedImages.get(`art_crop:${card.name.toLowerCase()}`);
+    if (inlined) {
+      return { src: inlined, fallback: null };
+    }
+    if (apiAvailable === false) {
       return {
-        src: getApiCardImageUrl(card.name, 'art_crop'),
-        fallback: direct,
+        src: getDirectScryfallImageUrl(card.name, 'art_crop', card.artUrl),
+        fallback: null,
       };
     }
-    return { src: direct, fallback: null };
+    // In API mode, wait for POST ./api/cards/images data URIs (avoids blocked <img> requests in preview frames)
+    return null;
   }
 
   function findCardMetaByName(cardName: string): CardLike {
@@ -349,6 +399,10 @@ export function mountLegacyCourt(): () => void {
   }
 
   function getFullCardImageSources(cardName: string): { src: string; fallback: string | null } {
+    const inlined = inlinedImages.get(`normal:${cardName.toLowerCase()}`);
+    if (inlined) {
+      return { src: inlined, fallback: null };
+    }
     const meta = findCardMetaByName(cardName);
     const direct = getDirectScryfallImageUrl(cardName, 'normal', meta?.imageUrl);
     if (apiAvailable !== false) {
@@ -395,8 +449,10 @@ export function mountLegacyCourt(): () => void {
 
   function renderCardArtInner(card: CardLike, mode: 'banner' | 'avatar' | 'event' = 'banner'): string {
     const sources = getCardArtSources(card);
-    const waitForBatch = isEnrichingDeck && !card.artUrl;
-    const alreadyLoaded = Boolean(sources?.src && loadedArtUrls.has(sources.src));
+    const waitForBatch = isEnrichingDeck && !sources?.src.startsWith('data:') && !card.artUrl;
+    const alreadyLoaded = Boolean(
+      sources?.src && (sources.src.startsWith('data:') || loadedArtUrls.has(sources.src)),
+    );
     const fallbackAttr = sources?.fallback ? ` data-fallback-src="${esc(sources.fallback)}"` : '';
     const refAttr = sources?.src.startsWith('http') ? ' referrerpolicy="no-referrer"' : '';
     const imgHtml =
@@ -1205,13 +1261,35 @@ export function mountLegacyCourt(): () => void {
     if (activePreviewCardName !== cardName) {
       activePreviewCardName = cardName;
       const meta = findCardMetaByName(cardName);
-      const sources = getFullCardImageSources(cardName);
-      const alreadyLoaded = Boolean(sources.src && loadedCardUrls.has(sources.src));
-      const fallbackAttr = sources.fallback ? ` data-fallback-src="${esc(sources.fallback)}"` : '';
-      const refAttr = sources.src.startsWith('http') ? ' referrerpolicy="no-referrer"' : '';
-      const imgTag = `<img src="${esc(sources.src)}"${fallbackAttr} alt="${esc(cardName)}" decoding="async"${refAttr} class="card-preview-img${alreadyLoaded ? ' loaded' : ''}" />`;
-      cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}${imgTag}`;
-      hydrateLoadedImages(cardPreviewEl);
+      const inlined = inlinedImages.get(`normal:${cardName.toLowerCase()}`);
+      if (inlined) {
+        cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}<img src="${esc(inlined)}" alt="${esc(cardName)}" decoding="async" class="card-preview-img loaded" />`;
+      } else if (apiAvailable !== false) {
+        cardPreviewEl.innerHTML = renderFallbackCardFrame(meta);
+        void detectApiAvailability().then((hasApi) => {
+          if (signal.aborted || activePreviewCardName !== cardName || !cardPreviewEl) return;
+          if (!hasApi) {
+            const direct = getDirectScryfallImageUrl(cardName, 'normal', meta?.imageUrl);
+            cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}<img src="${esc(direct)}" alt="${esc(cardName)}" decoding="async" referrerpolicy="no-referrer" class="card-preview-img" />`;
+            hydrateLoadedImages(cardPreviewEl);
+            return;
+          }
+          void fetchInlinedImages([cardName], 'normal').then(() => {
+            if (signal.aborted || activePreviewCardName !== cardName || !cardPreviewEl) return;
+            const loadedDataUrl = inlinedImages.get(`normal:${cardName.toLowerCase()}`);
+            if (loadedDataUrl) {
+              cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}<img src="${esc(loadedDataUrl)}" alt="${esc(cardName)}" decoding="async" class="card-preview-img loaded" />`;
+            }
+          });
+        });
+      } else {
+        const sources = getFullCardImageSources(cardName);
+        const alreadyLoaded = Boolean(sources.src && loadedCardUrls.has(sources.src));
+        const refAttr = sources.src.startsWith('http') ? ' referrerpolicy="no-referrer"' : '';
+        const imgTag = `<img src="${esc(sources.src)}" alt="${esc(cardName)}" decoding="async"${refAttr} class="card-preview-img${alreadyLoaded ? ' loaded' : ''}" />`;
+        cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}${imgTag}`;
+        hydrateLoadedImages(cardPreviewEl);
+      }
     }
     cardPreviewEl.classList.remove('hidden');
     positionPopover(cardPreviewEl, x, y, 18);
@@ -1247,39 +1325,62 @@ export function mountLegacyCourt(): () => void {
     for (const m of targetState.minions) pushIfMissing({ ...m, cat: 'creature' });
     for (const s of targetState.spells) pushIfMissing(s);
 
-    if (cardsToEnrich.length === 0) {
-      isEnrichingDeck = false;
-      return;
-    }
-
-    isEnrichingDeck = true;
     const hasApi = await detectApiAvailability();
     if (signal.aborted || gen !== enrichmentGeneration || state !== targetState) return;
 
     try {
-      const res = await tryEnrichWithScryfall(cardsToEnrich, {
-        apiEndpoint: hasApi ? './api/cards/collection' : undefined,
-        timeoutMs: 6000,
-      });
-      if (signal.aborted || gen !== enrichmentGeneration || state !== targetState) return;
+      if (cardsToEnrich.length > 0) {
+        const res = await tryEnrichWithScryfall(cardsToEnrich, {
+          apiEndpoint: hasApi ? './api/cards/collection' : undefined,
+          timeoutMs: 6000,
+        });
+        if (signal.aborted || gen !== enrichmentGeneration || state !== targetState) return;
 
-      if (res.enrichedCount > 0) {
-        const byName = new Map<string, ClassifiedCard>();
-        for (const c of res.cards) {
-          byName.set(c.name.toLowerCase(), c);
+        if (res.enrichedCount > 0) {
+          const byName = new Map<string, ClassifiedCard>();
+          for (const c of res.cards) {
+            byName.set(c.name.toLowerCase(), c);
+          }
+          const applyCardArt = (card: { name: string; artUrl: string | null; imageUrl?: string | null; manaCost?: string | null }) => {
+            const hit = byName.get(card.name.toLowerCase());
+            if (!hit) return;
+            if (hit.artUrl) card.artUrl = hit.artUrl;
+            if (hit.imageUrl) card.imageUrl = hit.imageUrl;
+            if (hit.manaCost && !card.manaCost) card.manaCost = hit.manaCost;
+          };
+
+          applyCardArt(targetState.commander);
+          for (const m of targetState.minions) applyCardArt(m);
+          for (const s of targetState.spells) applyCardArt(s);
+          if (targetState.currentEvent?.spell) applyCardArt(targetState.currentEvent.spell);
         }
-        const applyCardArt = (card: { name: string; artUrl: string | null; imageUrl?: string | null; manaCost?: string | null }) => {
-          const hit = byName.get(card.name.toLowerCase());
-          if (!hit) return;
-          if (hit.artUrl) card.artUrl = hit.artUrl;
-          if (hit.imageUrl) card.imageUrl = hit.imageUrl;
-          if (hit.manaCost && !card.manaCost) card.manaCost = hit.manaCost;
+      }
+
+      if (hasApi) {
+        // Prioritize immediately visible cards first (Commander, active event, minions, then remaining spells)
+        const orderedNames: string[] = [];
+        const seen = new Set<string>();
+        const addName = (name?: string | null) => {
+          if (!name) return;
+          const low = name.toLowerCase();
+          if (seen.has(low) || inlinedImages.has(`art_crop:${low}`)) return;
+          seen.add(low);
+          orderedNames.push(name);
         };
 
-        applyCardArt(targetState.commander);
-        for (const m of targetState.minions) applyCardArt(m);
-        for (const s of targetState.spells) applyCardArt(s);
-        if (targetState.currentEvent?.spell) applyCardArt(targetState.currentEvent.spell);
+        addName(targetState.commander.name);
+        addName(targetState.currentEvent?.spell?.name);
+        for (const m of targetState.minions) addName(m.name);
+        for (const s of targetState.spells) addName(s.name);
+
+        isEnrichingDeck = false;
+        const chunkSize = 14;
+        for (let i = 0; i < orderedNames.length; i += chunkSize) {
+          const chunk = orderedNames.slice(i, i + chunkSize);
+          const loaded = await fetchInlinedImages(chunk, 'art_crop');
+          if (signal.aborted || gen !== enrichmentGeneration || state !== targetState) return;
+          if (loaded > 0) renderAll();
+        }
       }
     } finally {
       if (!signal.aborted && gen === enrichmentGeneration && state === targetState) {
@@ -1297,7 +1398,8 @@ export function mountLegacyCourt(): () => void {
     const needsArt =
       !nextState.commander.artUrl ||
       nextState.minions.some((m) => !m.artUrl) ||
-      nextState.spells.some((s) => !s.artUrl);
+      nextState.spells.some((s) => !s.artUrl) ||
+      (apiAvailable !== false && !inlinedImages.has(`art_crop:${nextState.commander.name.toLowerCase()}`));
     isEnrichingDeck = needsArt;
     byId('milestone-banner')?.classList.add('hidden');
     byId('interaction-feedback')?.classList.add('hidden');
@@ -1458,6 +1560,14 @@ export function mountLegacyCourt(): () => void {
     byId('import-step-input')?.classList.add('hidden');
     byId('import-step-review')?.classList.remove('hidden');
     renderReviewList();
+    if (apiAvailable === true) {
+      void fetchInlinedImages(
+        pendingParsedCards.slice(0, 30).map((c) => c.name),
+        'art_crop',
+      ).then((count) => {
+        if (!signal.aborted && count > 0) renderReviewList();
+      });
+    }
   }
 
   /* =========================================================================

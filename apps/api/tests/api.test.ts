@@ -153,6 +153,19 @@ describe('@commanders-court/api endpoints', () => {
     expect(second.headers.get('x-card-image-cache')).toBe('HIT');
     expect(new Uint8Array(await second.arrayBuffer())).toEqual(fakeJpeg);
     expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    // Batch data-URI endpoint serves the same cached image over JSON fetch
+    const batch = await app.request('/api/cards/images', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ names: ['Sol Ring'], version: 'art_crop' }),
+    });
+    expect(batch.status).toBe(200);
+    const batchJson = (await batch.json()) as { images: Record<string, string> };
+    expect(batchJson.images['sol ring']).toBe(
+      `data:image/jpeg;base64,${Buffer.from(fakeJpeg).toString('base64')}`,
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });
 

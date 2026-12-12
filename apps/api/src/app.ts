@@ -23,6 +23,11 @@ const cardImageQuerySchema = z.object({
   version: z.enum(['art_crop', 'normal']).default('art_crop'),
 });
 
+const cardImagesBatchSchema = z.object({
+  names: z.array(z.string().trim().min(1).max(200)).min(1).max(40),
+  version: z.enum(['art_crop', 'normal']).default('art_crop'),
+});
+
 const saveCampaignSchema = z.object({
   id: z.string().min(1).max(64).optional(),
   deckName: z.string().min(1).max(200),
@@ -86,36 +91,23 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
     });
   });
 
-  app.get('/api/cards/image', async (c) => {
-    const parsed = cardImageQuerySchema.safeParse({
-      name: c.req.query('name'),
-      version: c.req.query('version') ?? 'art_crop',
-    });
-    if (!parsed.success) {
-      return c.json({ error: 'Invalid image query parameters', details: parsed.error.flatten() }, 400);
-    }
-
-    const { name, version } = parsed.data;
-    const cached = db.getCachedImage(name, version as CardImageVersion);
+  async function resolveCardImage(
+    name: string,
+    version: CardImageVersion,
+  ): Promise<{ contentType: string; data: Uint8Array; cacheStatus: 'HIT' | 'MISS' } | null> {
+    const cached = db.getCachedImage(name, version);
     if (cached) {
-      return new Response(new Uint8Array(cached.data), {
-        status: 200,
-        headers: {
-          'Content-Type': cached.contentType,
-          'Cache-Control': 'public, max-age=604800, immutable',
-          'X-Card-Image-Cache': 'HIT',
-        },
-      });
+      return { contentType: cached.contentType, data: cached.data, cacheStatus: 'HIT' };
     }
 
     const dedupeKey = `${version}:${name.toLowerCase()}`;
     let pending = inFlightImages.get(dedupeKey);
     if (!pending) {
       const cachedCard = db.getCachedCards([name]).get(name.toLowerCase()) ?? null;
-      pending = fetchScryfallCardImage(name, version as CardImageVersion, cachedCard, fetchImpl)
+      pending = fetchScryfallCardImage(name, version, cachedCard, fetchImpl)
         .then((img) => {
           if (img) {
-            db.upsertCachedImage(name, version as CardImageVersion, img.contentType, img.data);
+            db.upsertCachedImage(name, version, img.contentType, img.data);
           }
           return img;
         })
@@ -126,6 +118,21 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
     }
 
     const image = await pending;
+    if (!image) return null;
+    return { contentType: image.contentType, data: image.data, cacheStatus: 'MISS' };
+  }
+
+  app.get('/api/cards/image', async (c) => {
+    const parsed = cardImageQuerySchema.safeParse({
+      name: c.req.query('name'),
+      version: c.req.query('version') ?? 'art_crop',
+    });
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid image query parameters', details: parsed.error.flatten() }, 400);
+    }
+
+    const { name, version } = parsed.data;
+    const image = await resolveCardImage(name, version as CardImageVersion);
     if (!image) {
       return c.json({ error: 'Card image unavailable' }, 404);
     }
@@ -134,10 +141,40 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
       status: 200,
       headers: {
         'Content-Type': image.contentType,
-        'Cache-Control': 'public, max-age=604800',
-        'X-Card-Image-Cache': 'MISS',
+        'Cache-Control':
+          image.cacheStatus === 'HIT' ? 'public, max-age=604800, immutable' : 'public, max-age=604800',
+        'X-Card-Image-Cache': image.cacheStatus,
       },
     });
+  });
+
+  app.post('/api/cards/images', async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = cardImagesBatchSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid image batch payload', details: parsed.error.flatten() }, 400);
+    }
+
+    const { version } = parsed.data;
+    const uniqueNames = [...new Set(parsed.data.names.map((n) => n.trim()).filter(Boolean))];
+    const images: Record<string, string> = {};
+
+    // Process with bounded concurrency (6) to keep cold-cache fetches fast and polite
+    const concurrency = 6;
+    for (let i = 0; i < uniqueNames.length; i += concurrency) {
+      const slice = uniqueNames.slice(i, i + concurrency);
+      await Promise.all(
+        slice.map(async (name) => {
+          const img = await resolveCardImage(name, version as CardImageVersion);
+          if (img) {
+            const b64 = Buffer.from(img.data).toString('base64');
+            images[name.toLowerCase()] = `data:${img.contentType};base64,${b64}`;
+          }
+        }),
+      );
+    }
+
+    return c.json({ images, version });
   });
 
   app.get('/api/campaigns', (c) => {
