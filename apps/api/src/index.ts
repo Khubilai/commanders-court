@@ -13,9 +13,21 @@ const webDistDir = process.env.WEB_DIST_DIR ?? path.resolve(__dirname, '../../we
 const db = new CourtDatabase(dbPath);
 const app = createApp({ db, webDistDir });
 
-const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
-  console.log(`Commander's Court server listening on http://${info.address}:${info.port}`);
-});
+const server = serve(
+  {
+    fetch: async (req) => {
+      const res = await app.fetch(req);
+      const url = new URL(req.url);
+      console.log(`${req.method} ${url.pathname}${url.search ? '?...' : ''} -> ${res.status}`);
+      return res;
+    },
+    port,
+    hostname,
+  },
+  (info) => {
+    console.log(`Commander's Court server listening on http://${info.address}:${info.port}`);
+  },
+);
 
 const shutdown = () => {
   server.close();
