@@ -103,13 +103,14 @@ export function mountLegacyCourt(): () => void {
     typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io') ? false : null;
   const loadedArtUrls = new Set<string>();
   const loadedCardUrls = new Set<string>();
+  const wiredImages = new WeakSet<HTMLImageElement>();
 
   async function detectApiAvailability(): Promise<boolean> {
     if (apiAvailable !== null) return apiAvailable;
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 1500);
     try {
-      const resp = await fetch('/api/health', { cache: 'no-store', signal: ac.signal });
+      const resp = await fetch('./api/health', { cache: 'no-store', signal: ac.signal });
       clearTimeout(timer);
       const ct = resp.headers.get('content-type') || '';
       if (resp.ok && ct.includes('application/json')) {
@@ -141,9 +142,10 @@ export function mountLegacyCourt(): () => void {
     const fallback = img.dataset.fallbackSrc;
     if (fallback && currentSrc !== fallback) {
       delete img.dataset.fallbackSrc;
-      if (currentSrc.startsWith('/api/cards/image') && apiAvailable === null) {
+      if ((currentSrc.startsWith('./api/cards/image') || currentSrc.startsWith('/api/cards/image')) && apiAvailable === null) {
         apiAvailable = false;
       }
+      img.referrerPolicy = 'no-referrer';
       img.src = fallback;
       return;
     }
@@ -153,6 +155,11 @@ export function mountLegacyCourt(): () => void {
   function hydrateLoadedImages(scope: ParentNode = document): void {
     const imgs = scope.querySelectorAll<HTMLImageElement>('img.art-img, img.card-preview-img');
     for (const img of imgs) {
+      if (!wiredImages.has(img)) {
+        wiredImages.add(img);
+        img.addEventListener('load', () => handleCardImageLoad(img), { signal });
+        img.addEventListener('error', () => handleCardImageError(img), { signal });
+      }
       if (img.complete && img.naturalWidth > 0) {
         handleCardImageLoad(img);
       }
@@ -302,7 +309,7 @@ export function mountLegacyCourt(): () => void {
   }
 
   function getApiCardImageUrl(cardName: string, version: 'art_crop' | 'normal'): string {
-    return `/api/cards/image?name=${encodeURIComponent(cardName)}&version=${version}`;
+    return `./api/cards/image?name=${encodeURIComponent(cardName)}&version=${version}`;
   }
 
   function getDirectScryfallImageUrl(
@@ -391,10 +398,11 @@ export function mountLegacyCourt(): () => void {
     const waitForBatch = isEnrichingDeck && !card.artUrl;
     const alreadyLoaded = Boolean(sources?.src && loadedArtUrls.has(sources.src));
     const fallbackAttr = sources?.fallback ? ` data-fallback-src="${esc(sources.fallback)}"` : '';
+    const refAttr = sources?.src.startsWith('http') ? ' referrerpolicy="no-referrer"' : '';
     const imgHtml =
       !sources || waitForBatch
         ? ''
-        : `<img src="${esc(sources.src)}"${fallbackAttr} alt="${esc(card.name)} art" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="art-img${alreadyLoaded ? ' loaded' : ''}" />`;
+        : `<img src="${esc(sources.src)}"${fallbackAttr} alt="${esc(card.name)} art" decoding="async"${refAttr} class="art-img${alreadyLoaded ? ' loaded' : ''}" />`;
     const scrimHtml =
       mode === 'banner'
         ? '<div class="art-scrim-card"></div>'
@@ -856,6 +864,7 @@ export function mountLegacyCourt(): () => void {
       `,
         )
         .join('') || `<div class="text-xs text-[var(--muted-foreground)] p-3">No matching spells.</div>`;
+    hydrateLoadedImages();
   }
 
   function renderMinionRoster(): void {
@@ -966,6 +975,7 @@ export function mountLegacyCourt(): () => void {
         </div>`;
       })
       .join('');
+    hydrateLoadedImages();
   }
 
   function renderMinionModal(minionId: string): void {
@@ -1198,7 +1208,8 @@ export function mountLegacyCourt(): () => void {
       const sources = getFullCardImageSources(cardName);
       const alreadyLoaded = Boolean(sources.src && loadedCardUrls.has(sources.src));
       const fallbackAttr = sources.fallback ? ` data-fallback-src="${esc(sources.fallback)}"` : '';
-      const imgTag = `<img src="${esc(sources.src)}"${fallbackAttr} alt="${esc(cardName)}" decoding="async" referrerpolicy="no-referrer" class="card-preview-img${alreadyLoaded ? ' loaded' : ''}" />`;
+      const refAttr = sources.src.startsWith('http') ? ' referrerpolicy="no-referrer"' : '';
+      const imgTag = `<img src="${esc(sources.src)}"${fallbackAttr} alt="${esc(cardName)}" decoding="async"${refAttr} class="card-preview-img${alreadyLoaded ? ' loaded' : ''}" />`;
       cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}${imgTag}`;
       hydrateLoadedImages(cardPreviewEl);
     }
@@ -1247,7 +1258,7 @@ export function mountLegacyCourt(): () => void {
 
     try {
       const res = await tryEnrichWithScryfall(cardsToEnrich, {
-        apiEndpoint: hasApi ? '/api/cards/collection' : undefined,
+        apiEndpoint: hasApi ? './api/cards/collection' : undefined,
         timeoutMs: 6000,
       });
       if (signal.aborted || gen !== enrichmentGeneration || state !== targetState) return;
@@ -1412,7 +1423,7 @@ export function mountLegacyCourt(): () => void {
         statusEl.classList.remove('hidden');
       }
       const res = await tryEnrichWithScryfall(parsed, {
-        apiEndpoint: hasApi ? '/api/cards/collection' : undefined,
+        apiEndpoint: hasApi ? './api/cards/collection' : undefined,
       });
       parsed = res.cards;
       if (statusEl) {

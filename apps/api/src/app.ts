@@ -199,11 +199,18 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
   // Serve compiled Vite web frontend in production when WEB_DIST_DIR exists
   if (webDistDir && fs.existsSync(path.join(webDistDir, 'index.html'))) {
     const relativeRoot = path.relative(process.cwd(), webDistDir) || '.';
-    app.use('/*', serveStatic({ root: relativeRoot }));
-    app.get('*', (c) => {
+    const serveIndex = (c: {
+      header: (k: string, v: string) => void;
+      html: (body: string) => Response | Promise<Response>;
+    }) => {
+      c.header('Cache-Control', 'no-store');
       const html = fs.readFileSync(path.join(webDistDir, 'index.html'), 'utf8');
       return c.html(html);
-    });
+    };
+    app.get('/', (c) => serveIndex(c));
+    app.use('/assets/*', serveStatic({ root: relativeRoot }));
+    app.use('/*', serveStatic({ root: relativeRoot }));
+    app.get('*', (c) => serveIndex(c));
   }
 
   return app;
