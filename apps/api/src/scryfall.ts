@@ -40,3 +40,61 @@ export async function fetchScryfallCollection(
   }
   return collected;
 }
+
+export function resolveScryfallImageUrl(
+  card: ScryfallCardData | null | undefined,
+  version: 'art_crop' | 'normal',
+): string | null {
+  if (!card) return null;
+  if (version === 'art_crop') {
+    return card.image_uris?.art_crop || card.card_faces?.[0]?.image_uris?.art_crop || null;
+  }
+  return card.image_uris?.normal || card.card_faces?.[0]?.image_uris?.normal || null;
+}
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB safety cap
+
+export async function fetchScryfallCardImage(
+  name: string,
+  version: 'art_crop' | 'normal',
+  cachedCard?: ScryfallCardData | null,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<{ contentType: string; data: Uint8Array } | null> {
+  const cleanName = name.trim();
+  if (!cleanName) return null;
+
+  const directUrl = resolveScryfallImageUrl(cachedCard, version);
+  const fallbackUrl = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cleanName)}&format=image&version=${version}`;
+  const urls = directUrl ? [directUrl, fallbackUrl] : [fallbackUrl];
+
+  for (const url of urls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const resp = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
+          'User-Agent': 'CommandersCourt/0.2 (+https://github.com/Khubilai/commanders-court)',
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!resp.ok) continue;
+
+      const contentType = (resp.headers?.get?.('content-type') || 'image/jpeg').split(';')[0].trim();
+      if (!contentType.startsWith('image/')) continue;
+
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      if (buf.byteLength === 0 || buf.byteLength > MAX_IMAGE_BYTES) continue;
+
+      return { contentType, data: buf };
+    } catch {
+      clearTimeout(timer);
+      // Try next candidate URL or degrade gracefully
+    }
+  }
+
+  return null;
+}
+

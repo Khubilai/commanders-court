@@ -5,8 +5,8 @@ import { Hono } from 'hono';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { z } from 'zod';
 import type { ScryfallCardData } from '@commanders-court/engine';
-import { CourtDatabase } from './db.js';
-import { fetchScryfallCollection } from './scryfall.js';
+import { CourtDatabase, type CardImageVersion } from './db.js';
+import { fetchScryfallCardImage, fetchScryfallCollection } from './scryfall.js';
 
 export interface CreateAppOptions {
   db: CourtDatabase;
@@ -16,6 +16,11 @@ export interface CreateAppOptions {
 
 const cardCollectionSchema = z.object({
   names: z.array(z.string().min(1).max(200)).min(1).max(150),
+});
+
+const cardImageQuerySchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  version: z.enum(['art_crop', 'normal']).default('art_crop'),
 });
 
 const saveCampaignSchema = z.object({
@@ -41,6 +46,7 @@ const saveChronicleSchema = z.object({
 
 export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch }: CreateAppOptions) {
   const app = new Hono();
+  const inFlightImages = new Map<string, Promise<{ contentType: string; data: Uint8Array } | null>>();
 
   app.get('/api/health', (c) => {
     const stats = db.getStats();
@@ -77,6 +83,60 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
       cards: [...deduped.values()],
       cachedCount: cachedMap.size,
       fetchedCount: fetchedCards.length,
+    });
+  });
+
+  app.get('/api/cards/image', async (c) => {
+    const parsed = cardImageQuerySchema.safeParse({
+      name: c.req.query('name'),
+      version: c.req.query('version') ?? 'art_crop',
+    });
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid image query parameters', details: parsed.error.flatten() }, 400);
+    }
+
+    const { name, version } = parsed.data;
+    const cached = db.getCachedImage(name, version as CardImageVersion);
+    if (cached) {
+      return new Response(new Uint8Array(cached.data), {
+        status: 200,
+        headers: {
+          'Content-Type': cached.contentType,
+          'Cache-Control': 'public, max-age=604800, immutable',
+          'X-Card-Image-Cache': 'HIT',
+        },
+      });
+    }
+
+    const dedupeKey = `${version}:${name.toLowerCase()}`;
+    let pending = inFlightImages.get(dedupeKey);
+    if (!pending) {
+      const cachedCard = db.getCachedCards([name]).get(name.toLowerCase()) ?? null;
+      pending = fetchScryfallCardImage(name, version as CardImageVersion, cachedCard, fetchImpl)
+        .then((img) => {
+          if (img) {
+            db.upsertCachedImage(name, version as CardImageVersion, img.contentType, img.data);
+          }
+          return img;
+        })
+        .finally(() => {
+          inFlightImages.delete(dedupeKey);
+        });
+      inFlightImages.set(dedupeKey, pending);
+    }
+
+    const image = await pending;
+    if (!image) {
+      return c.json({ error: 'Card image unavailable' }, 404);
+    }
+
+    return new Response(new Uint8Array(image.data), {
+      status: 200,
+      headers: {
+        'Content-Type': image.contentType,
+        'Cache-Control': 'public, max-age=604800',
+        'X-Card-Image-Cache': 'MISS',
+      },
     });
   });
 

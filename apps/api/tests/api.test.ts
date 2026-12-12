@@ -109,4 +109,50 @@ describe('@commanders-court/api endpoints', () => {
     expect(fetchChron.status).toBe(200);
     expect((await fetchChron.json()).chronicle.entries).toHaveLength(1);
   });
+
+  it('proxies and caches card images via /api/cards/image using cached Scryfall URLs', async () => {
+    db = new CourtDatabase(':memory:');
+    db.upsertCachedCards([
+      {
+        name: 'Sol Ring',
+        type_line: 'Artifact',
+        mana_cost: '{1}',
+        color_identity: [],
+        image_uris: {
+          art_crop: 'https://cards.scryfall.io/art_crop/sol-ring.jpg',
+          normal: 'https://cards.scryfall.io/normal/sol-ring.jpg',
+        },
+      },
+    ]);
+
+    const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-type': 'image/jpeg' }),
+      arrayBuffer: async () => fakeJpeg.buffer,
+    }) as unknown as typeof fetch;
+
+    const app = createApp({ db, fetchImpl: mockFetch });
+
+    // Validation check
+    const badReq = await app.request('/api/cards/image');
+    expect(badReq.status).toBe(400);
+
+    // First request fetches direct cached Scryfall CDN URL and stores in SQLite
+    const first = await app.request('/api/cards/image?name=Sol%20Ring&version=art_crop');
+    expect(first.status).toBe(200);
+    expect(first.headers.get('content-type')).toBe('image/jpeg');
+    expect(first.headers.get('x-card-image-cache')).toBe('MISS');
+    expect(new Uint8Array(await first.arrayBuffer())).toEqual(fakeJpeg);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls[0][0]).toBe('https://cards.scryfall.io/art_crop/sol-ring.jpg');
+
+    // Second request serves from SQLite image_cache without hitting upstream
+    const second = await app.request('/api/cards/image?name=Sol%20Ring&version=art_crop');
+    expect(second.status).toBe(200);
+    expect(second.headers.get('x-card-image-cache')).toBe('HIT');
+    expect(new Uint8Array(await second.arrayBuffer())).toEqual(fakeJpeg);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
 });
+
