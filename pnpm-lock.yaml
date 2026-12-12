@@ -187,7 +187,7 @@ importers:
 
   apps/api:
     dependencies:
-      '@czc/engine':
+      '@commanders-court/engine':
         specifier: workspace:*
         version: link:../../packages/engine
       '@hono/node-server':
@@ -215,7 +215,7 @@ importers:
 
   apps/web:
     dependencies:
-      '@czc/engine':
+      '@commanders-court/engine':
         specifier: workspace:*
         version: link:../../packages/engine
       react:

@@ -1,4 +1,4 @@
-# Command Zone Court
+# Commander's Court
 
 A Crusader Kings-inspired **Magic: The Gathering Commander** trait, opinion, and spell-event simulator.
 
@@ -14,9 +14,9 @@ Upload or paste any Commander decklist (Moxfield, Archidekt, MTGO, Arena, or CSV
 
 ## Architecture
 
-- **`packages/engine`** (`@czc/engine`) — Pure TypeScript simulation engine, card library, traits, decklist parser, opinion calculator, and spell event generator.
-- **`apps/api`** (`@czc/api`) — Node.js 22 + Hono + SQLite backend providing `/api/health`, SQLite-cached `/api/cards/collection` Scryfall lookups, `/api/campaigns` saves, `/api/chronicles` exports, and static hosting for the built web app.
-- **`apps/web`** (`@czc/web`) — React 19 + TypeScript + Vite + Tailwind CSS v4 browser frontend.
+- **`packages/engine`** (`@commanders-court/engine`) — Pure TypeScript simulation engine, card library, traits, decklist parser, opinion calculator, and spell event generator.
+- **`apps/api`** (`@commanders-court/api`) — Node.js 22 + Hono + SQLite backend providing `/api/health`, SQLite-cached `/api/cards/collection` Scryfall lookups, `/api/campaigns` saves, `/api/chronicles` exports, and static hosting for the built web app.
+- **`apps/web`** (`@commanders-court/web`) — React 19 + TypeScript + Vite + Tailwind CSS v4 browser frontend.
 
 ## Running Locally
 

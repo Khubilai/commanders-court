@@ -14,7 +14,7 @@ const db = new CourtDatabase(dbPath);
 const app = createApp({ db, webDistDir });
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
-  console.log(`Command Zone Court server listening on http://${info.address}:${info.port}`);
+  console.log(`Commander's Court server listening on http://${info.address}:${info.port}`);
 });
 
 const shutdown = () => {

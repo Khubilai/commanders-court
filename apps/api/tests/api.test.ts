@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { CourtDatabase } from '../src/db.js';
 
-describe('@czc/api endpoints', () => {
+describe('@commanders-court/api endpoints', () => {
   let db: CourtDatabase;
 
   afterEach(() => {
