@@ -7,6 +7,12 @@ This file is the always-on project brief for AI coding agents working in `Khubil
 
 For detailed mechanics, tone, and architecture, read `DESIGN.md` before designing new features.
 
+## Architecture Overview
+pnpm workspace monorepo deployed as a single full-stack Node.js web server (with Docker + SQLite):
+- `packages/engine` (`@czc/engine`) — Pure, UI-agnostic TypeScript simulation engine, MTG card library, traits, deck parser, opinion math, and spell events.
+- `apps/api` (`@czc/api`) — Node.js 22 + Hono + SQLite (`node:sqlite`) backend serving `/api/*` (Scryfall cache proxy, campaign saves, shareable Chronicles) and static web assets in production.
+- `apps/web` (`@czc/web`) — React 19 + TypeScript + Vite + Tailwind CSS v4 browser application.
+
 ## Where Current Goals Live
 - **Active tasks & bugs**: Open GitHub Issues (`gh issue list -R Khubilai/commanders-court`)
 - **Roadmap & release phases**: Issue `#7` (`[Project Plan] Command Zone Court Roadmap`) and GitHub Milestones (`v0.2`, `v0.3`, etc.)
@@ -17,10 +23,10 @@ For detailed mechanics, tone, and architecture, read `DESIGN.md` before designin
 3. **Original card preview on hover**: Every mention or reference to a Magic card (in prose, Chronicle, events, roster, modals, spellbook, and deck review) must display the original Magic card image on hover, with a clean fallback frame while loading or offline.
 4. **Clean, unobtrusive card art**: Use cropped card art (`art_crop`) as subtle banners and compact avatars with graceful SVG fallbacks—never broken image icons or noisy full-card clutter inline.
 5. **Funny, dynamic tone**: Interactions between Commander and minions should feel alive, playful, and steeped in Commander table humor and Crusader Kings court drama.
-6. **Zero-backend static app**: Keep the app runnable directly in a browser (double-click `index.html`, local static server, or GitHub Pages) with both dark and light themes working cleanly.
+6. **Self-contained browser web app + server**: Keep gameplay instant and client-side via `@czc/engine`, backed by the lightweight Hono + SQLite server (runnable locally via `pnpm dev` or hosted in a single Docker container), with both dark and light themes working cleanly.
 
 ## Development & GitHub Workflow
 - **Never push directly to `main`**: Always create a descriptive feature branch (e.g., `trait-editor`, `faction-wars`, `fix-parser`) off `main`.
 - **Open a Pull Request** targeting `main` and include `Closes #<issue-number>` in the PR description when resolving an issue.
-- **Verify before pushing**: Run JavaScript syntax checks and automated logic/DOM-ID checks on `index.html` (or test suite once modularized) before opening or updating a PR.
-- **Keep `index.html` CSS Tailwind-v4 safe**: Never write unlayered `display` rules that override Tailwind's `.hidden` utility without an explicit `.hidden` rule.
+- **Verify before pushing**: Run `pnpm typecheck`, `pnpm test`, and `pnpm build` before opening or updating a PR.
+- **Keep CSS Tailwind-v4 safe**: Never write unlayered `display` rules that override Tailwind's `.hidden` utility without an explicit `.hidden` rule.

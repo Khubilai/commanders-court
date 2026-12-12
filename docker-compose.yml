@@ -1,0 +1,17 @@
+services:
+  court:
+    build: .
+    container_name: commanders-court
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOST: 0.0.0.0
+      DATABASE_PATH: /data/commanders-court.db
+    volumes:
+      - court_data:/data
+    restart: unless-stopped
+
+volumes:
+  court_data:

@@ -1,0 +1,1812 @@
+import {
+  CARD_DB,
+  ICONIC_PROSE_CARDS,
+  STAT_DEFS,
+  TRAITS,
+  advanceTurn as engineAdvanceTurn,
+  assignRole as engineAssignRole,
+  buildProceduralStatsAndTraits,
+  capitalize,
+  classifyCard,
+  computeOpinion,
+  computePairOpinion,
+  createInitialState,
+  deStressCommander,
+  drawNextSpellEvent,
+  fmtSigned,
+  getEffectiveStats,
+  hashStr,
+  loadPresetDeckState,
+  moveMinionToSpellbook as engineMoveMinionToSpellbook,
+  opinionMoodLabel,
+  parseDeckText,
+  performMinionAction as enginePerformMinionAction,
+  rallyThe99,
+  resolveEventChoice,
+  toggleSideboard as engineToggleSideboard,
+  tryEnrichWithScryfall,
+  type ChronicleTone,
+  type ClassifiedCard,
+  type CourtRole,
+  type GameState,
+  type ManaColor,
+  type MilestoneInfo,
+  type MinionActionType,
+  type StatKey,
+} from '@czc/engine';
+
+declare global {
+  interface Window {
+    __artOk?: (img: HTMLImageElement) => void;
+    __artFail?: (img: HTMLImageElement) => void;
+    __cardOk?: (img: HTMLImageElement) => void;
+    __cardFail?: (img: HTMLImageElement) => void;
+  }
+}
+
+interface CardLike {
+  name: string;
+  colors?: ManaColor[];
+  types?: string;
+  cat?: string;
+  artUrl?: string | null;
+  imageUrl?: string | null;
+  manaCost?: string | null;
+  permTraits?: string[];
+  traits?: string[] | null;
+}
+
+const MANA_LABELS: Record<string, string> = {
+  W: 'White',
+  U: 'Blue',
+  B: 'Black',
+  R: 'Red',
+  G: 'Green',
+  C: 'Colorless',
+};
+
+const ART_PALETTE: Record<string, [string, string, string]> = {
+  W: ['#f5edd2', '#d7c288', '#8a7340'],
+  U: ['#4c95c9', '#245885', '#102d4a'],
+  B: ['#6d5b7a', '#3a2d45', '#1b1322'],
+  R: ['#d86545', '#9c321c', '#47150c'],
+  G: ['#4da167', '#23663a', '#10341d'],
+  C: ['#8c95a3', '#535b68', '#292e36'],
+};
+
+function esc(s: unknown): string {
+  return String(s ?? '').replace(/[&<>"']/g, (ch) => {
+    const map: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    };
+    return map[ch] ?? ch;
+  });
+}
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
+
+export function mountLegacyCourt(): () => void {
+  const controller = new AbortController();
+  const { signal } = controller;
+
+  let state: GameState | null = null;
+  let activeTab = 'event';
+  let minionFilter = 'all';
+  let reviewFilter = 'all';
+  let inspectedMinionId: string | null = null;
+  let pendingParsedCards: ClassifiedCard[] = [];
+
+  let artOkCount = 0;
+  let artFailCount = 0;
+  const loadedArtUrls = new Set<string>();
+  const loadedCardUrls = new Set<string>();
+
+  window.__artOk = (img) => {
+    artOkCount++;
+    if (img?.src) loadedArtUrls.add(img.src);
+    img?.classList?.add('loaded');
+  };
+  window.__artFail = (img) => {
+    artFailCount++;
+    img?.remove?.();
+  };
+  window.__cardOk = (img) => {
+    artOkCount++;
+    if (img?.src) loadedCardUrls.add(img.src);
+    img?.classList?.add('loaded');
+  };
+  window.__cardFail = (img) => {
+    artFailCount++;
+    img?.remove?.();
+  };
+
+  /* =========================================================================
+     MANA SYMBOLS, RICH TEXT, CARD ART & HOVER PREVIEW RENDERING
+     ========================================================================= */
+  function renderManaSymbol(sym: string, inline = false): string {
+    const s = String(sym || 'C').trim().toUpperCase();
+    const cls = inline ? 'mana-pip mana-inline' : 'mana-pip';
+    const title = MANA_LABELS[s] ? `${MANA_LABELS[s]} mana` : `${s} generic mana`;
+    let svg = '';
+    if (s === 'W') {
+      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#f9f3d8"/>
+        <circle cx="12" cy="12" r="4.1" fill="#2c2416"/>
+        <g fill="#2c2416">
+          <polygon points="12,2.2 13.3,6.7 10.7,6.7"/>
+          <polygon points="12,21.8 13.3,17.3 10.7,17.3"/>
+          <polygon points="2.2,12 6.7,10.7 6.7,13.3"/>
+          <polygon points="21.8,12 17.3,10.7 17.3,13.3"/>
+          <polygon points="5.1,5.1 9.1,7.3 7.3,9.1"/>
+          <polygon points="18.9,18.9 14.9,16.7 16.7,14.9"/>
+          <polygon points="18.9,5.1 16.7,9.1 14.9,7.3"/>
+          <polygon points="5.1,18.9 7.3,14.9 9.1,16.7"/>
+        </g>
+      </svg>`;
+    } else if (s === 'U') {
+      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#aae0fa"/>
+        <path d="M12 3.6 C12 3.6 17.7 10.4 17.7 14.3 A5.7 5.7 0 1 1 6.3 14.3 C6.3 10.4 12 3.6 12 3.6 Z" fill="#102538"/>
+        <path d="M9.6 14.7 A2.6 2.6 0 0 0 11.7 17.2 C10.4 16.8 9.9 15.8 9.6 14.7 Z" fill="#aae0fa" opacity="0.85"/>
+      </svg>`;
+    } else if (s === 'B') {
+      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#cbc2bf"/>
+        <path d="M12 4.1 C7.9 4.1 5.4 7.0 5.4 10.7 C5.4 12.9 6.5 14.5 7.9 15.5 L8.2 18.6 L10.2 18.6 L10.4 16.8 L11.5 16.8 L11.5 18.7 L12.6 18.7 L12.6 16.8 L13.7 16.8 L13.9 18.6 L15.9 18.6 L16.2 15.5 C17.6 14.5 18.6 12.9 18.6 10.7 C18.6 7.0 16.1 4.1 12 4.1 Z" fill="#171316"/>
+        <circle cx="9.2" cy="11.2" r="1.9" fill="#cbc2bf"/>
+        <circle cx="14.8" cy="11.2" r="1.9" fill="#cbc2bf"/>
+        <polygon points="12,12.6 11.0,14.8 13.0,14.8" fill="#cbc2bf"/>
+      </svg>`;
+    } else if (s === 'R') {
+      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#f9aa8f"/>
+        <path d="M14.3 3.7 C15.2 6.7 12.9 8.4 11.3 9.7 C9.8 10.9 8.7 12.3 9.2 14.4 C9.6 15.9 11.0 16.7 12.4 16.5 C11.1 15.5 11.1 13.8 12.2 12.7 C13.2 11.8 14.7 12.4 14.9 13.8 C15.1 15.2 14.2 16.4 13.1 17.0 C15.8 16.6 17.9 14.4 18.0 11.5 C18.1 8.8 16.3 6.8 15.6 5.4 C15.2 4.7 14.7 4.1 14.3 3.7 Z M11.9 19.6 C8.3 19.6 5.9 16.9 6.0 13.4 C6.1 10.4 8.2 8.4 10.3 6.7 C11.5 5.7 12.5 4.7 12.7 3.5 C16.3 5.2 18.7 8.4 18.6 12.3 C18.5 16.5 15.6 19.6 11.9 19.6 Z" fill="#1f100b" fill-rule="evenodd"/>
+      </svg>`;
+    } else if (s === 'G') {
+      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#9bd3ae"/>
+        <path d="M12 3.8 C9.6 3.8 8.0 5.1 7.7 6.8 C6.0 7.2 4.8 8.7 4.8 10.5 C4.8 12.6 6.4 14.2 8.6 14.2 C9.4 14.2 10.1 14.0 10.7 13.6 L10.7 17.1 L8.5 19.2 L15.5 19.2 L13.3 17.1 L13.3 13.6 C13.9 14.0 14.6 14.2 15.4 14.2 C17.6 14.2 19.2 12.6 19.2 10.5 C19.2 8.7 18.0 7.2 16.3 6.8 C16.0 5.1 14.4 3.8 12 3.8 Z" fill="#112416"/>
+        <circle cx="9.2" cy="9.4" r="1.25" fill="#9bd3ae" opacity="0.35"/>
+        <circle cx="14.6" cy="10.0" r="1.15" fill="#9bd3ae" opacity="0.35"/>
+      </svg>`;
+    } else if (s === 'C') {
+      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#ccc2c0"/>
+        <path d="M12 3.6 Q13.3 10.7 20.4 12 Q13.3 13.3 12 20.4 Q10.7 13.3 3.6 12 Q10.7 10.7 12 3.6 Z" fill="#1b1817"/>
+        <circle cx="12" cy="12" r="2.1" fill="#ccc2c0"/>
+      </svg>`;
+    } else {
+      const fs = s.length > 1 ? 11.5 : 14;
+      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#cac5c0"/>
+        <text x="12" y="16.8" text-anchor="middle" font-size="${fs}" font-weight="800" font-family="Georgia, serif" fill="#181615">${esc(s)}</text>
+      </svg>`;
+    }
+    return `<span class="${cls}" title="${esc(title)}" role="img" aria-label="${esc(title)}">${svg}</span>`;
+  }
+
+  function renderPips(colors?: ManaColor[], manaCost: string | null = null): string {
+    if (manaCost && /\{[^}]+\}/.test(manaCost)) {
+      const syms = [...manaCost.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
+      if (syms.length) return syms.map((sym) => renderManaSymbol(sym, false)).join('');
+    }
+    return (colors && colors.length ? colors : (['C'] as ManaColor[]))
+      .map((c) => renderManaSymbol(c, false))
+      .join('');
+  }
+
+  function getKnownCardLookup(): Map<string, string> {
+    const map = new Map<string, string>();
+    const add = (name?: string) => {
+      if (!name || name.length < 3) return;
+      map.set(name.toLowerCase(), name);
+    };
+    if (state) {
+      if (state.commander) add(state.commander.name);
+      state.minions.forEach((m) => add(m.name));
+      state.spells.forEach((s) => add(s.name));
+    }
+    ICONIC_PROSE_CARDS.forEach(add);
+    return map;
+  }
+
+  function renderInlineManaInEscaped(escapedStr: string): string {
+    return escapedStr.replace(/\{([WUBRGCX]|\d{1,2})\}/g, (_, sym: string) =>
+      renderManaSymbol(sym, true),
+    );
+  }
+
+  function formatRichText(text: unknown): string {
+    const raw = String(text ?? '');
+    if (!raw) return '';
+    const map = getKnownCardLookup();
+    const names = [...map.values()].sort((a, b) => b.length - a.length);
+    if (names.length === 0) return renderInlineManaInEscaped(esc(raw));
+
+    const rx = new RegExp(`(?<![A-Za-z0-9])(${names.map(escapeRegex).join('|')})(?![A-Za-z0-9])`, 'g');
+    let out = '';
+    let lastIdx = 0;
+    let match: RegExpExecArray | null;
+    while ((match = rx.exec(raw)) !== null) {
+      if (match.index > lastIdx) {
+        out += renderInlineManaInEscaped(esc(raw.slice(lastIdx, match.index)));
+      }
+      const matched = match[0];
+      const canonical = map.get(matched.toLowerCase()) || matched;
+      out += `<span class="card-ref" data-card-preview="${esc(canonical)}">${esc(matched)}</span>`;
+      lastIdx = match.index + matched.length;
+    }
+    if (lastIdx < raw.length) {
+      out += renderInlineManaInEscaped(esc(raw.slice(lastIdx)));
+    }
+    return out;
+  }
+
+  function getCardArtUrl(card: CardLike): string | null {
+    if (!card?.name) return null;
+    if (card.artUrl) return card.artUrl;
+    return `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(card.name)}&format=image&version=art_crop`;
+  }
+
+  function findCardMetaByName(cardName: string): CardLike {
+    const low = String(cardName || '').toLowerCase();
+    if (state) {
+      if (state.commander && state.commander.name.toLowerCase() === low) return state.commander;
+      const m = state.minions.find((x) => x.name.toLowerCase() === low);
+      if (m) return m;
+      const s = state.spells.find((x) => x.name.toLowerCase() === low);
+      if (s) return s;
+    }
+    const p = pendingParsedCards.find((x) => x.name.toLowerCase() === low);
+    if (p) return p;
+    if (CARD_DB[low]) return { name: cardName, ...CARD_DB[low] };
+    return classifyCard(cardName);
+  }
+
+  function getFullCardImageUrl(cardName: string): string {
+    const meta = findCardMetaByName(cardName);
+    if (meta?.imageUrl) return meta.imageUrl;
+    return `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cardName)}&format=image&version=normal`;
+  }
+
+  function renderFallbackArtSVG(card: CardLike, mode: 'banner' | 'avatar' | 'event' = 'banner'): string {
+    const cols = card?.colors?.length ? card.colors : (['C'] as ManaColor[]);
+    const p1 = ART_PALETTE[cols[0]] || ART_PALETTE.C;
+    const p2 = ART_PALETTE[cols[1]] || p1;
+    const seed = hashStr((card?.name || 'card').toLowerCase());
+    const uid = `art_${seed}_${mode}`;
+    const orbX = 25 + (seed % 50);
+    const orbY = 24 + ((seed >>> 4) % 28);
+    const ridge1 = 62 + (seed % 14);
+    const ridge2 = 70 + ((seed >>> 3) % 14);
+    const isBanner = mode === 'banner';
+
+    return `<svg viewBox="0 0 240 120" preserveAspectRatio="xMidYMid slice" class="art-fallback" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}_bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${p1[0]}" stop-opacity="0.92"/>
+          <stop offset="55%" stop-color="${p2[1]}" stop-opacity="0.95"/>
+          <stop offset="100%" stop-color="${p1[2]}" stop-opacity="1"/>
+        </linearGradient>
+        <radialGradient id="${uid}_glow" cx="${orbX}%" cy="${orbY}%" r="55%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="240" height="120" fill="url(#${uid}_bg)"/>
+      <rect width="240" height="120" fill="url(#${uid}_glow)"/>
+      <circle cx="${orbX * 2.4}" cy="${orbY * 1.1}" r="${isBanner ? 26 : 32}" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.2"/>
+      <circle cx="${orbX * 2.4}" cy="${orbY * 1.1}" r="${isBanner ? 15 : 18}" fill="#ffffff" fill-opacity="0.11"/>
+      <path d="M0 120 L0 ${ridge1} Q60 ${ridge1 - 24} 125 ${ridge2 - 8} T240 ${ridge1 + 4} L240 120 Z" fill="${p1[2]}" fill-opacity="0.48"/>
+      <path d="M0 120 L0 ${ridge2 + 8} Q85 ${ridge2 - 14} 165 ${ridge2 + 6} T240 ${ridge2 - 4} L240 120 Z" fill="#000000" fill-opacity="0.28"/>
+    </svg>`;
+  }
+
+  function renderCardArtInner(card: CardLike, mode: 'banner' | 'avatar' | 'event' = 'banner'): string {
+    const url = getCardArtUrl(card);
+    const skipExternal = !url || (artOkCount === 0 && artFailCount >= 4);
+    const alreadyLoaded = !!(url && loadedArtUrls.has(url));
+    const imgHtml = skipExternal
+      ? ''
+      : `<img src="${esc(url)}" alt="${esc(card.name)} art" loading="lazy" decoding="async" referrerpolicy="no-referrer"
+          class="art-img${alreadyLoaded ? ' loaded' : ''}"
+          onload="window.__artOk && window.__artOk(this)"
+          onerror="window.__artFail && window.__artFail(this)" />`;
+    const scrimHtml =
+      mode === 'banner'
+        ? '<div class="art-scrim-card"></div>'
+        : mode === 'event'
+          ? '<div class="art-scrim-pill"></div>'
+          : '';
+    return `${renderFallbackArtSVG(card, mode)}${imgHtml}${scrimHtml}`;
+  }
+
+  function renderFallbackCardFrame(meta: CardLike): string {
+    const cols = meta?.colors?.length ? meta.colors : (['C'] as ManaColor[]);
+    const pal = ART_PALETTE[cols[0]] || ART_PALETTE.C;
+    const traitList = (meta.permTraits || meta.traits || [])
+      .map((tid) => TRAITS[tid]?.name)
+      .filter(Boolean)
+      .join(' · ');
+    return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:9px;background:linear-gradient(155deg, ${pal[1]} 0%, #15161a 100%);color:#f3f4f6;font-size:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:6px;background:rgba(15,16,20,0.72);border:1px solid rgba(255,255,255,0.16);">
+        <span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(meta.name)}</span>
+        <span style="display:flex;align-items:center;gap:2px;flex-shrink:0;">${renderPips(meta.colors, meta.manaCost ?? null)}</span>
+      </div>
+      <div class="art-frame" style="flex:1;margin:7px 0;border-radius:6px;border:1px solid rgba(255,255,255,0.2);min-height:110px;">
+        ${renderFallbackArtSVG(meta, 'banner')}
+      </div>
+      <div style="padding:4px 7px;border-radius:5px;background:rgba(15,16,20,0.72);border:1px solid rgba(255,255,255,0.14);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+        ${esc(meta.types || capitalize(meta.cat || 'Card'))}
+      </div>
+      <div style="margin-top:6px;padding:7px;border-radius:6px;background:rgba(15,16,20,0.62);border:1px solid rgba(255,255,255,0.12);min-height:66px;color:rgba(243,244,246,0.85);line-height:1.35;">
+        ${traitList ? `<div style="font-weight:600;margin-bottom:3px;">Court Traits: ${esc(traitList)}</div>` : ''}
+        <div style="opacity:0.75;">Loading original Magic card preview...</div>
+      </div>
+    </div>`;
+  }
+
+  function renderCrestSVG(colors: ManaColor[], name: string): string {
+    const map: Record<string, string> = {
+      W: '#e8dcad',
+      U: '#6db2e0',
+      B: '#8b7796',
+      R: '#df785c',
+      G: '#63b37a',
+      C: '#9aa3b2',
+    };
+    const c1 = map[colors[0]] || map.C;
+    const c2 = map[colors[1]] || c1;
+    const initial = (name || 'C').trim().charAt(0).toUpperCase();
+    return `<svg viewBox="0 0 40 40" class="w-full h-full" aria-hidden="true">
+      <defs>
+        <linearGradient id="cg_${hashStr(name || 'x')}" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${c1}" stop-opacity="0.9"/>
+          <stop offset="100%" stop-color="${c2}" stop-opacity="0.9"/>
+        </linearGradient>
+      </defs>
+      <path d="M20 4 L34 9 V20 C34 28.5 27.8 34 20 37 C12.2 34 6 28.5 6 20 V9 Z" fill="url(#cg_${hashStr(name || 'x')})" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.5"/>
+      <text x="20" y="25" text-anchor="middle" font-size="15" font-weight="800" fill="#1b1c1f">${esc(initial)}</text>
+    </svg>`;
+  }
+
+  function renderTraitPill(traitId: string, turns: number | null = null): string {
+    const t = TRAITS[traitId];
+    if (!t) return '';
+    let cls = 'trait-perm';
+    if (t.kind === 'temporary') {
+      cls = t.tone === 'good' ? 'trait-temp-good' : t.tone === 'bad' ? 'trait-temp-bad' : 'trait-temp';
+    }
+    const timerHtml = turns !== null ? `<span class="font-mono opacity-75 ml-0.5">${turns}t</span>` : '';
+    return `<span class="trait-pill ${cls}" data-trait-tip="${esc(traitId)}">${t.icon}<span>${esc(t.name)}</span>${timerHtml}</span>`;
+  }
+
+  /* =========================================================================
+     UI FEEDBACK, TICKER & MILESTONES
+     ========================================================================= */
+  function syncLiveTicker(): void {
+    const ticker = byId('live-ticker');
+    const latest = state?.chronicle[0];
+    if (ticker && latest) {
+      ticker.innerHTML = formatRichText(`Turn ${latest.turn}: ${latest.text}`);
+    }
+  }
+
+  function showMilestone(info: MilestoneInfo | null): void {
+    if (!info) return;
+    const banner = byId('milestone-banner');
+    const titleEl = byId('milestone-title');
+    const descEl = byId('milestone-desc');
+    if (titleEl) {
+      titleEl.textContent = info.title;
+      titleEl.style.color = info.tone === 'good' ? 'var(--success)' : 'var(--error)';
+    }
+    if (descEl) descEl.textContent = info.desc;
+    banner?.classList.remove('hidden');
+  }
+
+  function showFeedbackBox(text: string, tone: ChronicleTone = 'neutral'): void {
+    const box = byId('interaction-feedback');
+    if (!box) return;
+    const borderCol =
+      tone === 'good'
+        ? 'var(--success)'
+        : tone === 'bad'
+          ? 'var(--error)'
+          : tone === 'warn'
+            ? 'var(--warning)'
+            : 'var(--border)';
+    box.style.borderColor = borderCol;
+    box.innerHTML = `<div class="flex items-start justify-between gap-2">
+      <div class="text-xs leading-relaxed"><span class="font-semibold">Latest Action:</span> ${formatRichText(text)}</div>
+      <button type="button" data-dismiss-feedback class="text-xs text-[var(--muted-foreground)] cursor-pointer shrink-0">✕</button>
+    </div>`;
+    box.classList.remove('hidden');
+  }
+
+  /* =========================================================================
+     MAIN RENDER PIPELINE
+     ========================================================================= */
+  function renderAll(): void {
+    if (!state) return;
+    syncLiveTicker();
+    renderHeaderAndRibbon();
+    renderCommanderSheet();
+    renderCenterColumn();
+    renderMinionRoster();
+    if (inspectedMinionId) renderMinionModal(inspectedMinionId);
+  }
+
+  function renderHeaderAndRibbon(): void {
+    if (!state) return;
+    const cmdr = state.commander;
+    const crestEl = byId('header-crest');
+    if (crestEl) {
+      crestEl.dataset.cardPreview = cmdr.name;
+      crestEl.style.cursor = 'help';
+      crestEl.innerHTML = `<div class="art-frame w-full h-full rounded-lg">${renderCardArtInner(cmdr, 'avatar')}</div>`;
+    }
+    const turnBadge = byId('turn-badge');
+    if (turnBadge) turnBadge.textContent = `Turn ${state.turn}`;
+    const subtitle = byId('header-subtitle');
+    if (subtitle) subtitle.textContent = state.deckName;
+
+    const active = state.minions.filter((m) => !m.sideboarded);
+    const avg = active.length
+      ? Math.round(
+          active.reduce((s, m) => s + computeOpinion(m, cmdr, state).score, 0) / active.length,
+        )
+      : 0;
+    const avgEl = byId('stat-avg-opinion');
+    if (avgEl) {
+      avgEl.textContent = fmtSigned(avg);
+      avgEl.style.color =
+        avg >= 15 ? 'var(--success)' : avg <= -15 ? 'var(--error)' : 'var(--foreground)';
+    }
+
+    const minionCountEl = byId('stat-minion-count');
+    if (minionCountEl) {
+      minionCountEl.textContent = `${active.length}${
+        active.length < state.minions.length ? ` (${state.minions.length - active.length} sb)` : ''
+      }`;
+    }
+    const spellCountEl = byId('stat-spell-count');
+    if (spellCountEl) spellCountEl.textContent = `${state.spells.length}`;
+    const apEl = byId('stat-ap');
+    if (apEl) apEl.textContent = `${state.ap} / ${state.maxAp}`;
+    const chronEl = byId('chronicle-count');
+    if (chronEl) chronEl.textContent = String(state.chronicle.length);
+    const sbCountEl = byId('spellbook-count');
+    if (sbCountEl) sbCountEl.textContent = String(state.spells.length);
+  }
+
+  function renderCommanderSheet(): void {
+    if (!state) return;
+    const cmdr = state.commander;
+    const bannerEl = byId('cmdr-art-banner');
+    if (bannerEl) {
+      bannerEl.dataset.cardPreview = cmdr.name;
+      bannerEl.style.cursor = 'help';
+      bannerEl.innerHTML = renderCardArtInner(cmdr, 'banner');
+    }
+    const avatarEl = byId('cmdr-avatar');
+    if (avatarEl) {
+      avatarEl.dataset.cardPreview = cmdr.name;
+      avatarEl.style.cursor = 'help';
+      avatarEl.innerHTML = renderCrestSVG(cmdr.colors, cmdr.name);
+    }
+    const pipsEl = byId('cmdr-pips');
+    if (pipsEl) pipsEl.innerHTML = renderPips(cmdr.colors, cmdr.manaCost);
+    const nameEl = byId('cmdr-name');
+    if (nameEl) {
+      nameEl.dataset.cardPreview = cmdr.name;
+      nameEl.style.cursor = 'help';
+      nameEl.textContent = cmdr.name;
+    }
+    const typeEl = byId('cmdr-type');
+    if (typeEl) typeEl.textContent = cmdr.types;
+
+    const authVal = byId('cmdr-authority-val');
+    if (authVal) authVal.textContent = String(state.authority);
+    const authBar = byId('cmdr-authority-bar');
+    if (authBar) {
+      authBar.style.width = `${state.authority}%`;
+      authBar.style.background =
+        state.authority >= 50 ? 'var(--success)' : state.authority >= 25 ? 'var(--warning)' : 'var(--error)';
+    }
+
+    const stressVal = byId('cmdr-stress-val');
+    if (stressVal) stressVal.textContent = String(state.stress);
+    const stressBar = byId('cmdr-stress-bar');
+    if (stressBar) {
+      stressBar.style.width = `${state.stress}%`;
+      stressBar.style.background =
+        state.stress >= 70 ? 'var(--error)' : state.stress >= 40 ? 'var(--warning)' : 'var(--chart-2)';
+    }
+
+    const eff = getEffectiveStats(cmdr);
+    const statsGrid = byId('cmdr-stats-grid');
+    if (statsGrid) {
+      statsGrid.innerHTML = STAT_DEFS.map((s) => {
+        const val = eff[s.key];
+        const modColor =
+          val.mod > 0 ? 'var(--success)' : val.mod < 0 ? 'var(--error)' : 'var(--muted-foreground)';
+        const modStr = val.mod !== 0 ? fmtSigned(val.mod) : '—';
+        return `<div class="rounded-lg border border-[var(--card-border)] bg-[var(--content)] py-2 px-1 text-center cursor-help" data-stat-tip="${s.key}">
+          <div class="text-xs font-semibold text-[var(--muted-foreground)]">${s.short}</div>
+          <div class="text-base font-mono font-bold tabular-nums leading-tight mt-0.5">${val.total}</div>
+          <div class="text-xs font-mono tabular-nums" style="color:${modColor}">${modStr}</div>
+        </div>`;
+      }).join('');
+    }
+
+    const permEl = byId('cmdr-perm-traits');
+    if (permEl) permEl.innerHTML = cmdr.permTraits.map((t) => renderTraitPill(t)).join('');
+
+    const tempEl = byId('cmdr-temp-traits');
+    if (tempEl) {
+      tempEl.innerHTML = cmdr.tempTraits.length
+        ? cmdr.tempTraits.map((t) => renderTraitPill(t.id, t.turns)).join('')
+        : `<span class="text-xs text-[var(--muted-foreground)] italic">None right now — cast spells to acquire temporary conditions.</span>`;
+    }
+
+    const disabled = state.ap <= 0;
+    const pepBtn = byId<HTMLButtonElement>('btn-pep-talk');
+    const unwindBtn = byId<HTMLButtonElement>('btn-unwind');
+    if (pepBtn) {
+      pepBtn.disabled = disabled;
+      pepBtn.style.opacity = disabled ? '0.5' : '1';
+    }
+    if (unwindBtn) {
+      unwindBtn.disabled = disabled;
+      unwindBtn.style.opacity = disabled ? '0.5' : '1';
+    }
+
+    const offices: Array<{ key: CourtRole; label: string; icon: string }> = [
+      { key: 'lieutenant', label: 'Lieutenant', icon: '★' },
+      { key: 'jester', label: 'Court Jester', icon: '🎭' },
+      { key: 'clamp_volunteer', label: 'Skullclamp Vol.', icon: '🪖' },
+    ];
+    const rolesEl = byId('court-roles-list');
+    if (rolesEl) {
+      rolesEl.innerHTML = offices
+        .map((o) => {
+          const holder = state!.minions.find((m) => !m.sideboarded && m.role === o.key);
+          return `<div class="flex items-center justify-between gap-2 py-1 px-2 rounded-lg bg-[var(--content)] border border-[var(--card-border)]">
+          <span class="text-[var(--muted-foreground)]">${o.icon} ${o.label}</span>
+          ${
+            holder
+              ? `<button type="button" data-open-minion="${holder.id}" data-card-preview="${esc(holder.name)}" class="font-medium text-[var(--link)] hover:underline truncate max-w-[140px] cursor-pointer">${esc(holder.name)}</button>`
+              : `<span class="text-[var(--muted-foreground)] italic">Vacant</span>`
+          }
+        </div>`;
+        })
+        .join('');
+    }
+
+    const plotBadge = byId('plot-count-badge');
+    if (plotBadge) {
+      plotBadge.textContent = `${state.plots.length} plot${state.plots.length === 1 ? '' : 's'}`;
+    }
+    const plotsEl = byId('active-plots-list');
+    if (plotsEl) {
+      if (state.plots.length === 0) {
+        plotsEl.innerHTML = `<div class="text-xs text-[var(--muted-foreground)]">No active mutiny plots. Keep minions above -35 opinion to stay safe.</div>`;
+      } else {
+        plotsEl.innerHTML = state.plots
+          .map((p) => {
+            const leader = state!.minions.find((m) => m.id === p.leaderId);
+            return `<div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-1.5">
+            <div class="flex items-center justify-between gap-2 text-xs">
+              <span class="font-semibold" style="color:var(--error)">⚠ ${esc(p.title)}</span>
+              <span class="font-mono tabular-nums">${Math.min(99, p.progress)}%</span>
+            </div>
+            <div class="h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden">
+              <div class="h-full rounded-full" style="width:${Math.min(100, p.progress)}%; background: var(--error);"></div>
+            </div>
+            <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+              <span>Led by ${leader ? `<span class="card-ref" data-card-preview="${esc(leader.name)}">${esc(leader.name)}</span>` : 'Rebels'}</span>
+              ${leader ? `<button type="button" data-open-minion="${leader.id}" data-card-preview="${esc(leader.name)}" class="text-[var(--link)] hover:underline cursor-pointer">Confront →</button>` : ''}
+            </div>
+          </div>`;
+          })
+          .join('');
+      }
+    }
+  }
+
+  function renderCenterColumn(): void {
+    document.querySelectorAll<HTMLElement>('.center-tab').forEach((btn) => {
+      const isActive = btn.dataset.tab === activeTab;
+      btn.style.background = isActive ? 'var(--primary)' : 'transparent';
+      btn.style.color = isActive ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+    });
+    byId('tab-panel-event')?.classList.toggle('hidden', activeTab !== 'event');
+    byId('tab-panel-chronicle')?.classList.toggle('hidden', activeTab !== 'chronicle');
+    byId('tab-panel-spellbook')?.classList.toggle('hidden', activeTab !== 'spellbook');
+
+    renderEventCard();
+    renderChronicle();
+    renderSpellbook();
+  }
+
+  function renderEventCard(): void {
+    if (!state) return;
+    const ev = state.currentEvent;
+    const container = byId('event-card');
+    if (!container) return;
+    if (!ev) {
+      container.innerHTML = `<div class="p-5 text-xs text-[var(--muted-foreground)]">Click "Draw Spell & Next Turn" to trigger an event.</div>`;
+      return;
+    }
+
+    const castPills = [ev.m1, ev.m2]
+      .filter((m): m is NonNullable<typeof m> => Boolean(m))
+      .map((m) => {
+        const op = computeOpinion(m, state!.commander, state);
+        const mood = opinionMoodLabel(op.score);
+        return `<button type="button" data-open-minion="${m.id}" data-card-preview="${esc(m.name)}" class="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] text-xs cursor-pointer transition">
+          <span class="art-frame w-5 h-5 rounded-full shrink-0 border border-[var(--border)]">${renderCardArtInner(m, 'avatar')}</span>
+          <span class="font-medium">${esc(m.name)}</span>
+          <span class="font-mono font-semibold tabular-nums" style="color:${mood.color}">${fmtSigned(op.score)}</span>
+        </button>`;
+      })
+      .join('');
+
+    let bodyFooter = '';
+    if (!state.eventResolved) {
+      bodyFooter = `<div class="space-y-2 pt-2">
+        ${ev.choices
+          .map((ch, idx) => {
+            const delta = ch.stressDelta ?? 0;
+            const stressBadge =
+              delta > 0
+                ? `<span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--secondary)]" style="color:var(--error)">+${delta} Stress</span>`
+                : delta < 0
+                  ? `<span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--secondary)]" style="color:var(--success)">${delta} Stress</span>`
+                  : '';
+            const specialBadge = ch.special
+              ? `<span class="text-xs font-semibold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">★ ${esc(ch.special)}</span>`
+              : '';
+            return `<button type="button" data-choice-idx="${idx}" class="choice-btn ${ch.special ? 'choice-special' : ''}">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-sm font-semibold">${formatRichText(ch.label)}</span>
+                <div class="flex items-center gap-1.5">${specialBadge}${stressBadge}</div>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-1">${formatRichText(ch.sub)}</div>
+            </button>`;
+          })
+          .join('')}
+      </div>`;
+    } else {
+      bodyFooter = `<div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-4 space-y-3 fade-in">
+        <div class="text-xs font-semibold uppercase tracking-wider" style="color:var(--success)">Spell Resolved</div>
+        <p class="text-sm leading-relaxed">${formatRichText(state.eventOutcomeText)}</p>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]">
+          <span class="text-xs text-[var(--muted-foreground)]">Spend your remaining Actions (${state.ap} AP) on minions, or advance the turn!</span>
+          <button id="btn-event-next-turn" type="button" class="text-xs font-semibold px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer hover:opacity-90">
+            Draw Next Spell &amp; Advance Turn →
+          </button>
+        </div>
+      </div>`;
+    }
+
+    container.innerHTML = `
+      <div class="art-frame h-32 sm:h-36 w-full border-b border-[var(--card-border)] cursor-help" data-card-preview="${esc(ev.spell.name)}">
+        ${renderCardArtInner(ev.spell, 'event')}
+        <div class="absolute inset-x-0 bottom-0 z-10 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(capitalize(ev.spell.cat || 'Spell'))} Event</span>
+            <span class="text-xs font-semibold truncate px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(ev.spell.name)}</span>
+          </div>
+          <div class="flex items-center gap-1">${renderPips(ev.spell.colors, ev.spell.manaCost ?? null)}</div>
+        </div>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <h2 class="text-lg font-bold tracking-tight leading-snug">${formatRichText(ev.headline)}</h2>
+          <p class="text-sm text-[var(--foreground)] leading-relaxed mt-2">${formatRichText(ev.body)}</p>
+        </div>
+        ${castPills ? `<div class="flex flex-wrap items-center gap-2"><span class="text-xs text-[var(--muted-foreground)]">Featuring:</span>${castPills}</div>` : ''}
+        ${bodyFooter}
+      </div>
+    `;
+  }
+
+  function renderChronicle(): void {
+    if (!state) return;
+    const list = byId('chronicle-list');
+    if (!list) return;
+    if (state.chronicle.length === 0) {
+      list.innerHTML = `<div class="text-xs text-[var(--muted-foreground)]">No entries yet.</div>`;
+      return;
+    }
+    list.innerHTML = state.chronicle
+      .map((item) => {
+        const dotCol =
+          item.tone === 'good'
+            ? 'var(--success)'
+            : item.tone === 'bad'
+              ? 'var(--error)'
+              : item.tone === 'warn'
+                ? 'var(--warning)'
+                : 'var(--muted-foreground)';
+        return `<div class="flex items-start gap-2.5 p-2.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] text-xs">
+          <span class="w-2 h-2 rounded-full mt-1.5 shrink-0" style="background:${dotCol}"></span>
+          <div class="min-w-0 flex-1">
+            <span class="font-mono font-semibold text-[var(--muted-foreground)] mr-1.5">T${item.turn}</span>
+            <span>${formatRichText(item.text)}</span>
+          </div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  function renderSpellbook(): void {
+    if (!state) return;
+    const q = (byId<HTMLInputElement>('spell-search')?.value || '').trim().toLowerCase();
+    const list = byId('spellbook-list');
+    if (!list) return;
+    const filtered = state.spells.filter(
+      (s) => !q || s.name.toLowerCase().includes(q) || (s.cat || '').includes(q),
+    );
+    list.innerHTML =
+      filtered
+        .map(
+          (s) => `
+        <div class="flex items-center justify-between gap-2.5 p-2 rounded-lg bg-[var(--content)] border border-[var(--card-border)]">
+          <div class="min-w-0 flex items-center gap-2.5 cursor-help" data-card-preview="${esc(s.name)}">
+            <div class="art-frame w-11 h-8 rounded-md border border-[var(--border)] shrink-0">${renderCardArtInner(s, 'avatar')}</div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-semibold truncate">${esc(s.name)}</span>
+                <span class="flex items-center gap-0.5 shrink-0">${renderPips(s.colors, s.manaCost ?? null)}</span>
+              </div>
+              <div class="text-xs text-[var(--muted-foreground)]">${esc(capitalize(s.cat || 'Spell'))} · Triggered ${s.timesCast}×</div>
+            </div>
+          </div>
+          <button type="button" data-cast-spell="${s.id}" class="text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer shrink-0">
+            Cast Event
+          </button>
+        </div>
+      `,
+        )
+        .join('') || `<div class="text-xs text-[var(--muted-foreground)] p-3">No matching spells.</div>`;
+  }
+
+  function renderMinionRoster(): void {
+    if (!state) return;
+    const q = (byId<HTMLInputElement>('minion-search')?.value || '').trim().toLowerCase();
+    const sortBy = byId<HTMLSelectElement>('minion-sort')?.value || 'opinion_desc';
+
+    document.querySelectorAll<HTMLElement>('.minion-filter').forEach((btn) => {
+      const on = btn.dataset.filter === minionFilter;
+      btn.style.background = on ? 'var(--primary)' : 'var(--content)';
+      btn.style.color = on ? 'var(--primary-foreground)' : 'var(--foreground)';
+      btn.style.borderColor = on ? 'var(--primary)' : 'var(--border)';
+    });
+
+    const enriched = state.minions.map((m) => ({
+      minion: m,
+      opinion: computeOpinion(m, state!.commander, state),
+    }));
+
+    const filtered = enriched.filter(({ minion, opinion }) => {
+      if (minionFilter === 'sideboard') {
+        if (!minion.sideboarded) return false;
+      } else {
+        if (minion.sideboarded) return false;
+        if (minionFilter === 'loyal' && opinion.score < 40) return false;
+        if (minionFilter === 'hostile' && opinion.score > -20) return false;
+      }
+      if (q) {
+        const traitNames = [...minion.permTraits, ...minion.tempTraits.map((t) => t.id)]
+          .map((id) => TRAITS[id]?.name?.toLowerCase() || '')
+          .join(' ');
+        if (
+          !minion.name.toLowerCase().includes(q) &&
+          !minion.types.toLowerCase().includes(q) &&
+          !traitNames.includes(q)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      if (sortBy === 'opinion_desc') return b.opinion.score - a.opinion.score;
+      if (sortBy === 'opinion_asc') return a.opinion.score - b.opinion.score;
+      return a.minion.name.localeCompare(b.minion.name);
+    });
+
+    const activeCount = state.minions.filter((m) => !m.sideboarded).length;
+    const summaryPill = byId('roster-summary-pill');
+    if (summaryPill) summaryPill.textContent = `${filtered.length} shown · ${activeCount} active`;
+
+    const listEl = byId('minion-list');
+    if (!listEl) return;
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="text-xs text-[var(--muted-foreground)] p-4 text-center">No minions match this filter.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map(({ minion, opinion }) => {
+        const mood = opinionMoodLabel(opinion.score);
+        const isPlotting = state!.plots.some((p) => p.leaderId === minion.id);
+        const barLeft = opinion.score >= 0 ? '50%' : `${50 + opinion.score / 2}%`;
+        const barWidth = `${Math.abs(opinion.score) / 2}%`;
+        const barColor =
+          opinion.score >= 10
+            ? 'var(--success)'
+            : opinion.score <= -15
+              ? 'var(--error)'
+              : 'var(--warning)';
+        const roleTag =
+          minion.role === 'lieutenant'
+            ? '★ Lt.'
+            : minion.role === 'jester'
+              ? '🎭 Jester'
+              : minion.role === 'clamp_volunteer'
+                ? '🪖 Clamp Vol.'
+                : '';
+
+        return `<div data-open-minion="${minion.id}" class="rounded-xl border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] p-2.5 space-y-2 cursor-pointer transition">
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="flex items-start gap-2.5 min-w-0" data-card-preview="${esc(minion.name)}">
+              <div class="art-frame w-11 h-11 rounded-lg border border-[var(--border)] shrink-0">${renderCardArtInner(minion, 'avatar')}</div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-bold truncate">${esc(minion.name)}</span>
+                  <span class="flex items-center gap-0.5 shrink-0">${renderPips(minion.colors, minion.manaCost)}</span>
+                  ${roleTag ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">${roleTag}</span>` : ''}
+                  ${isPlotting ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--error)">Plotting!</span>` : ''}
+                </div>
+                <div class="text-xs text-[var(--muted-foreground)] truncate">${esc(minion.types.replace(/^Legendary /, ''))}</div>
+              </div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="text-sm font-mono font-bold tabular-nums leading-none" style="color:${mood.color}">${fmtSigned(opinion.score)}</div>
+              <div class="text-xs text-[var(--muted-foreground)] mt-0.5">${mood.label}</div>
+            </div>
+          </div>
+          <div class="opinion-track">
+            <div class="opinion-center-mark"></div>
+            <div class="opinion-fill" style="left:${barLeft}; width:${barWidth}; background:${barColor};"></div>
+          </div>
+          <div class="flex flex-wrap gap-1">
+            ${minion.permTraits.map((t) => renderTraitPill(t)).join('')}
+            ${minion.tempTraits.map((t) => renderTraitPill(t.id, t.turns)).join('')}
+          </div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  function renderMinionModal(minionId: string): void {
+    if (!state) return;
+    const m = state.minions.find((x) => x.id === minionId);
+    if (!m) {
+      closeMinionModal();
+      return;
+    }
+    const op = computeOpinion(m, state.commander, state);
+    const mood = opinionMoodLabel(op.score);
+    const mStats = getEffectiveStats(m);
+
+    const artBanner = byId('minion-modal-art-banner');
+    if (artBanner) {
+      artBanner.dataset.cardPreview = m.name;
+      artBanner.style.cursor = 'help';
+      artBanner.innerHTML = renderCardArtInner(m, 'banner');
+    }
+    const titleEl = byId('minion-modal-title');
+    if (titleEl) {
+      titleEl.dataset.cardPreview = m.name;
+      titleEl.style.cursor = 'help';
+      titleEl.textContent = m.name + (m.sideboarded ? ' (Sideboarded)' : '');
+    }
+    const modalPips = byId('minion-modal-pips');
+    if (modalPips) modalPips.innerHTML = renderPips(m.colors, m.manaCost);
+    const modalType = byId('minion-modal-type');
+    if (modalType) modalType.textContent = m.types;
+
+    const scoreEl = byId('minion-modal-opinion-score');
+    if (scoreEl) {
+      scoreEl.textContent = fmtSigned(op.score);
+      scoreEl.style.color = mood.color;
+    }
+    const moodEl = byId('minion-modal-mood-label');
+    if (moodEl) {
+      moodEl.textContent = `${mood.label}${op.raw !== op.score ? ` (raw ${fmtSigned(op.raw)}, clamped)` : ''}`;
+    }
+
+    const bar = byId('minion-modal-opinion-bar');
+    if (bar) {
+      bar.style.left = op.score >= 0 ? '50%' : `${50 + op.score / 2}%`;
+      bar.style.width = `${Math.abs(op.score) / 2}%`;
+      bar.style.background =
+        op.score >= 10 ? 'var(--success)' : op.score <= -15 ? 'var(--error)' : 'var(--warning)';
+    }
+
+    const bdEl = byId('minion-modal-breakdown');
+    if (bdEl) {
+      bdEl.innerHTML = op.breakdown.length
+        ? op.breakdown
+            .map(
+              (b) => `<div class="flex items-center justify-between gap-2 py-0.5 border-b border-[var(--card-border)] last:border-0">
+            <span class="text-[var(--foreground)]">${formatRichText(b.label)}</span>
+            <span class="font-mono font-semibold tabular-nums" style="color:${b.delta > 0 ? 'var(--success)' : 'var(--error)'}">${fmtSigned(b.delta)}</span>
+          </div>`,
+            )
+            .join('')
+        : `<div class="text-[var(--muted-foreground)] italic">Completely neutral — no modifiers yet.</div>`;
+    }
+
+    const statsEl = byId('minion-modal-stats');
+    if (statsEl) {
+      statsEl.innerHTML = STAT_DEFS.map((s) => {
+        const v = mStats[s.key];
+        const modCol =
+          v.mod > 0 ? 'var(--success)' : v.mod < 0 ? 'var(--error)' : 'var(--muted-foreground)';
+        return `<div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] py-1.5 px-1 text-center">
+          <div class="text-xs text-[var(--muted-foreground)]">${s.short}</div>
+          <div class="text-sm font-mono font-bold tabular-nums">${v.total}</div>
+          <div class="text-xs font-mono" style="color:${modCol}">${v.mod ? fmtSigned(v.mod) : '—'}</div>
+        </div>`;
+      }).join('');
+    }
+
+    const traitsEl = byId('minion-modal-traits');
+    if (traitsEl) {
+      traitsEl.innerHTML =
+        m.permTraits.map((t) => renderTraitPill(t)).join('') +
+        m.tempTraits.map((t) => renderTraitPill(t.id, t.turns)).join('');
+    }
+
+    const peers = state.minions
+      .filter((o) => o.id !== m.id && !o.sideboarded)
+      .map((o) => ({ peer: o, score: computePairOpinion(m, o, state!.pairMods) }))
+      .sort((a, b) => b.score - a.score);
+    const best = peers[0];
+    const worst = peers[peers.length - 1];
+    const socialEl = byId('minion-modal-social');
+    if (socialEl) {
+      socialEl.innerHTML = peers.length
+        ? `
+        <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)]">
+          <div class="text-[var(--muted-foreground)]">Closest Buddy in the 99</div>
+          <div class="flex items-center justify-between mt-0.5">
+            <span class="font-semibold truncate card-ref" data-card-preview="${esc(best.peer.name)}">${esc(best.peer.name)}</span>
+            <span class="font-mono font-semibold" style="color:var(--success)">${fmtSigned(best.score)}</span>
+          </div>
+        </div>
+        ${
+          worst && worst.peer.id !== best.peer.id
+            ? `<div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)]">
+          <div class="text-[var(--muted-foreground)]">Biggest Rival in the 99</div>
+          <div class="flex items-center justify-between mt-0.5">
+            <span class="font-semibold truncate card-ref" data-card-preview="${esc(worst.peer.name)}">${esc(worst.peer.name)}</span>
+            <span class="font-mono font-semibold" style="color:${worst.score < 0 ? 'var(--error)' : 'var(--muted-foreground)'}">${fmtSigned(worst.score)}</span>
+          </div>
+        </div>`
+            : ''
+        }
+      `
+        : `<div class="text-[var(--muted-foreground)]">Only creature in the deck!</div>`;
+    }
+
+    const modalAp = byId('minion-modal-ap');
+    if (modalAp) modalAp.textContent = `${state.ap} / ${state.maxAp} AP left this turn`;
+    const canAct = state.ap > 0 && !m.sideboarded;
+    const actions: Array<{ id: MinionActionType; label: string; stat: string; hint: string }> = [
+      { id: 'banter', label: 'Banter', stat: 'Charisma', hint: 'Jokes & table talk' },
+      { id: 'bribe', label: 'Bribe', stat: 'Greed', hint: 'Toss Treasure tokens' },
+      { id: 'spar', label: 'Spar', stat: 'Might', hint: 'Courtyard flex/brawl' },
+      { id: 'scheme', label: 'Gossip', stat: 'Cunning', hint: 'Rumor & foil plots' },
+    ];
+    const actionsEl = byId('minion-modal-actions');
+    if (actionsEl) {
+      actionsEl.innerHTML = actions
+        .map(
+          (a) => `
+        <button type="button" data-minion-action="${a.id}" data-minion-id="${m.id}" ${canAct ? '' : 'disabled'}
+          class="p-2.5 rounded-xl border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] text-left cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition">
+          <div class="text-xs font-semibold">${a.label}</div>
+          <div class="text-xs text-[var(--muted-foreground)]">${a.stat} · ${a.hint}</div>
+        </button>
+      `,
+        )
+        .join('');
+    }
+
+    const roleBtns: Array<{ role: CourtRole; label: string }> = [
+      { role: 'lieutenant', label: '★ Make Lieutenant (+22 Op)' },
+      { role: 'jester', label: '🎭 Make Court Jester (-Stress)' },
+      { role: 'clamp_volunteer', label: '🪖 Skullclamp Volunteer' },
+      ...(m.role ? [{ role: null as CourtRole, label: 'Clear Role' }] : []),
+    ];
+    const rolesContainer = byId('minion-modal-roles');
+    if (rolesContainer) {
+      rolesContainer.innerHTML = `
+        ${
+          !m.sideboarded
+            ? roleBtns
+                .map(
+                  (rb) => `
+          <button type="button" data-assign-role="${rb.role === null ? 'NONE' : rb.role}" data-minion-id="${m.id}"
+            class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] ${m.role === rb.role ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--content)]'} cursor-pointer">
+            ${rb.label}
+          </button>
+        `,
+                )
+                .join('')
+            : ''
+        }
+        <button type="button" data-toggle-sb="${m.id}"
+          class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">
+          ${m.sideboarded ? '↩ Return from Sideboard' : 'Bench to Sideboard'}
+        </button>
+        <button type="button" data-move-to-spell="${m.id}"
+          class="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--content)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+          title="If this card is not a Creature/Summon spell, move it into your Spellbook event pool">
+          Not a Creature? → Spellbook
+        </button>
+      `;
+    }
+
+    byId('minion-modal')?.classList.remove('hidden');
+  }
+
+  function closeMinionModal(): void {
+    inspectedMinionId = null;
+    hideCardPreview();
+    byId('minion-modal')?.classList.add('hidden');
+  }
+
+  /* =========================================================================
+     TOOLTIPS & ORIGINAL MAGIC CARD HOVER PREVIEW
+     ========================================================================= */
+  const tooltipEl = byId('tooltip');
+  const cardPreviewEl = byId('card-preview-popover');
+  let activePreviewCardName: string | null = null;
+
+  function positionPopover(el: HTMLElement, x: number, y: number, offset = 16): void {
+    const pad = 12;
+    const rect = el.getBoundingClientRect();
+    const w = rect.width || 244;
+    const h = rect.height || 340;
+    let left = x + offset;
+    let top = y - Math.round(h * 0.28);
+    if (left + w > window.innerWidth - pad) left = Math.max(pad, x - w - offset);
+    if (top + h > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - h - pad);
+    if (top < pad) top = pad;
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+  }
+
+  function showTooltip(html: string, x: number, y: number): void {
+    if (!tooltipEl) return;
+    hideCardPreview();
+    tooltipEl.innerHTML = html;
+    tooltipEl.classList.remove('hidden');
+    const pad = 12;
+    const rect = tooltipEl.getBoundingClientRect();
+    let left = x + 14;
+    let top = y + 14;
+    if (left + rect.width > window.innerWidth - pad) left = Math.max(pad, x - rect.width - 14);
+    if (top + rect.height > window.innerHeight - pad) top = Math.max(pad, y - rect.height - 14);
+    tooltipEl.style.left = `${left}px`;
+    tooltipEl.style.top = `${top}px`;
+  }
+
+  function hideTooltip(): void {
+    tooltipEl?.classList.add('hidden');
+  }
+
+  function showCardPreview(cardName: string, x: number, y: number): void {
+    if (!cardName || !cardPreviewEl) return;
+    hideTooltip();
+    if (activePreviewCardName !== cardName) {
+      activePreviewCardName = cardName;
+      const meta = findCardMetaByName(cardName);
+      const imgUrl = getFullCardImageUrl(cardName);
+      const skipExternal = !imgUrl || (artOkCount === 0 && artFailCount >= 4);
+      const alreadyLoaded = Boolean(imgUrl && loadedCardUrls.has(imgUrl));
+      const imgTag = skipExternal
+        ? ''
+        : `<img src="${esc(imgUrl)}" alt="${esc(cardName)}" decoding="async" referrerpolicy="no-referrer"
+            class="card-preview-img${alreadyLoaded ? ' loaded' : ''}"
+            onload="window.__cardOk && window.__cardOk(this)"
+            onerror="window.__cardFail && window.__cardFail(this)" />`;
+      cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}${imgTag}`;
+    }
+    cardPreviewEl.classList.remove('hidden');
+    positionPopover(cardPreviewEl, x, y, 18);
+  }
+
+  function hideCardPreview(): void {
+    activePreviewCardName = null;
+    cardPreviewEl?.classList.add('hidden');
+  }
+
+  /* =========================================================================
+     SIMULATION WRAPPERS & DECK IMPORTER
+     ========================================================================= */
+  function startNewSimulation(nextState: GameState): void {
+    state = nextState;
+    activeTab = 'event';
+    inspectedMinionId = null;
+    byId('milestone-banner')?.classList.add('hidden');
+    byId('interaction-feedback')?.classList.add('hidden');
+    renderAll();
+  }
+
+  function loadPreset(presetKey: string): void {
+    const next = loadPresetDeckState(presetKey);
+    if (next) startNewSimulation(next);
+  }
+
+  function handleAdvanceTurn(): void {
+    if (!state) return;
+    const { milestone } = engineAdvanceTurn(state);
+    showMilestone(milestone);
+    byId('interaction-feedback')?.classList.add('hidden');
+    renderAll();
+  }
+
+  function openImportModal(): void {
+    hideCardPreview();
+    byId('import-step-input')?.classList.remove('hidden');
+    byId('import-step-review')?.classList.add('hidden');
+    byId('import-status')?.classList.add('hidden');
+    byId('import-modal')?.classList.remove('hidden');
+  }
+
+  function closeImportModal(): void {
+    hideCardPreview();
+    byId('import-modal')?.classList.add('hidden');
+  }
+
+  function renderReviewList(): void {
+    const cmdrIdx = pendingParsedCards.findIndex((c) => c.isSelectedCommander);
+    const creatures = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat === 'creature');
+    const spells = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat !== 'creature');
+    const cmdr = pendingParsedCards[cmdrIdx];
+
+    const summaryEl = byId('review-summary');
+    if (summaryEl) {
+      summaryEl.textContent = `Commander: ${cmdr ? cmdr.name : 'None'} · ${creatures.length} Court Creatures · ${spells.length} Spell Events`;
+    }
+
+    document.querySelectorAll<HTMLElement>('.review-filter').forEach((btn) => {
+      const on = btn.dataset.reviewFilter === reviewFilter;
+      btn.style.background = on ? 'var(--primary)' : 'var(--content)';
+      btn.style.color = on ? 'var(--primary-foreground)' : 'var(--foreground)';
+      btn.style.borderColor = on ? 'var(--primary)' : 'var(--border)';
+    });
+
+    const visible = pendingParsedCards
+      .map((c, idx) => ({ c, idx }))
+      .filter(({ c }) => {
+        if (reviewFilter === 'court') return c.isSelectedCommander || c.cat === 'creature';
+        if (reviewFilter === 'spells') return !c.isSelectedCommander && c.cat !== 'creature';
+        return true;
+      });
+
+    const listEl = byId('review-card-list');
+    if (!listEl) return;
+    listEl.innerHTML =
+      visible
+        .map(({ c, idx }) => {
+          const isC = !!c.isSelectedCommander;
+          const badgeText = isC
+            ? 'COMMANDER'
+            : c.cat === 'creature'
+              ? 'Court (Creature)'
+              : `Event (${capitalize(c.cat)})`;
+          return `<div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-xs">
+          <div class="flex items-center gap-2 min-w-0 cursor-help" data-card-preview="${esc(c.name)}">
+            <div class="art-frame w-9 h-7 rounded border border-[var(--border)] shrink-0">${renderCardArtInner(c, 'avatar')}</div>
+            <div class="flex items-center gap-0.5 shrink-0">${renderPips(c.colors, c.manaCost ?? null)}</div>
+            <span class="font-semibold truncate">${esc(c.name)}</span>
+            <span class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--muted-foreground)] shrink-0">${badgeText}</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${
+              !isC
+                ? `<button type="button" data-review-toggle="${idx}" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] cursor-pointer">
+              ${c.cat === 'creature' ? 'Move to Spells' : 'Move to Court'}
+            </button>`
+                : ''
+            }
+            <button type="button" data-review-crown="${idx}" class="px-2 py-1 rounded ${isC ? 'bg-[var(--primary)] text-[var(--primary-foreground)] font-semibold' : 'border border-[var(--border)] bg-[var(--card)]'} cursor-pointer">
+              ${isC ? '♛ Crowned' : 'Crown'}
+            </button>
+          </div>
+        </div>`;
+        })
+        .join('') || `<div class="text-xs text-[var(--muted-foreground)] p-3 text-center">No cards in this category.</div>`;
+  }
+
+  async function handleParseDeck(): Promise<void> {
+    const raw = (byId<HTMLTextAreaElement>('deck-paste-area')?.value || '').trim();
+    const statusEl = byId('import-status');
+    if (!raw) {
+      if (statusEl) {
+        statusEl.textContent = 'Please upload a file or paste a decklist first.';
+        statusEl.classList.remove('hidden');
+      }
+      return;
+    }
+    let parsed = parseDeckText(raw);
+    if (parsed.length === 0) {
+      if (statusEl) {
+        statusEl.textContent =
+          'Could not find any card names in that text. Try one card per line, e.g. "1 Sol Ring".';
+        statusEl.classList.remove('hidden');
+      }
+      return;
+    }
+
+    const useScryfall = byId<HTMLInputElement>('chk-scryfall')?.checked ?? true;
+    if (useScryfall) {
+      if (statusEl) {
+        statusEl.textContent = `Parsed ${parsed.length} unique non-basic cards. Enriching via server cache & Scryfall...`;
+        statusEl.classList.remove('hidden');
+      }
+      const res = await tryEnrichWithScryfall(parsed, { apiEndpoint: '/api/cards/collection' });
+      parsed = res.cards;
+      if (statusEl) {
+        statusEl.textContent =
+          res.enrichedCount > 0
+            ? `Enriched ${res.enrichedCount} cards via ${res.source === 'api' ? 'server cache & Scryfall' : 'Scryfall'}!`
+            : `Parsed ${parsed.length} cards using built-in MTG library & smart classifier.`;
+      }
+    }
+
+    let bestIdx = parsed.findIndex((c) => c.explicitCmdr);
+    if (bestIdx === -1) bestIdx = parsed.findIndex((c) => c.cmdr && c.cat === 'creature');
+    if (bestIdx === -1) bestIdx = parsed.findIndex((c) => c.cat === 'creature');
+    if (bestIdx === -1) bestIdx = 0;
+
+    pendingParsedCards = parsed.map((c, idx) => ({
+      ...c,
+      isSelectedCommander: idx === bestIdx,
+      cat: idx === bestIdx ? 'creature' : c.cat,
+    }));
+    if (!pendingParsedCards[bestIdx].stats) {
+      const gen = buildProceduralStatsAndTraits(
+        pendingParsedCards[bestIdx].name,
+        'Legendary Creature',
+        pendingParsedCards[bestIdx].colors,
+      );
+      pendingParsedCards[bestIdx].stats = gen.stats;
+      pendingParsedCards[bestIdx].traits = gen.traits;
+    }
+
+    reviewFilter = 'court';
+    byId('import-step-input')?.classList.add('hidden');
+    byId('import-step-review')?.classList.remove('hidden');
+    renderReviewList();
+  }
+
+  /* =========================================================================
+     EVENT LISTENERS (ALL SCOPED TO AbortController FOR CLEAN UNMOUNT)
+     ========================================================================= */
+  document.addEventListener(
+    'mouseover',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      const traitTarget = target?.closest<HTMLElement>('[data-trait-tip]');
+      if (traitTarget && traitTarget.dataset.traitTip) {
+        const t = TRAITS[traitTarget.dataset.traitTip];
+        if (!t) return;
+        const mods = Object.entries(t.stats || {})
+          .map(([k, v]) => {
+            const sDef = STAT_DEFS.find((s) => s.key === k);
+            return `<span class="font-mono font-semibold" style="color:${(v ?? 0) > 0 ? 'var(--success)' : 'var(--error)'}">${fmtSigned(v ?? 0)} ${sDef ? sDef.label : k}</span>`;
+          })
+          .join(' · ');
+        const likes = Object.entries(t.likes || {})
+          .map(([k, v]) => `${TRAITS[k]?.name || k} (${fmtSigned(v)})`)
+          .join(', ');
+        const dislikes = Object.entries(t.dislikes || {})
+          .map(([k, v]) => `${TRAITS[k]?.name || k} (${fmtSigned(v)})`)
+          .join(', ');
+        const html = `
+          <div class="font-bold flex items-center justify-between gap-2">
+            <span>${t.icon} ${esc(t.name)}</span>
+            <span class="text-xs uppercase px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--muted-foreground)]">${t.kind}</span>
+          </div>
+          <p class="text-[var(--muted-foreground)] italic mt-1">"${formatRichText(t.flavor)}"</p>
+          ${mods ? `<div class="mt-1.5 pt-1.5 border-t border-[var(--card-border)]">${mods}</div>` : ''}
+          ${t.general ? `<div class="mt-1">General Opinion: <span class="font-mono font-semibold" style="color:${t.general > 0 ? 'var(--success)' : 'var(--error)'}">${fmtSigned(t.general)}</span></div>` : ''}
+          ${t.sameOpinion ? `<div class="mt-0.5">Same Trait Opinion: <span class="font-mono font-semibold" style="color:${t.sameOpinion > 0 ? 'var(--success)' : 'var(--error)'}">${fmtSigned(t.sameOpinion)}</span></div>` : ''}
+          ${likes ? `<div class="mt-1 text-[var(--muted-foreground)]"><span style="color:var(--success)">Likes:</span> ${esc(likes)}</div>` : ''}
+          ${dislikes ? `<div class="mt-0.5 text-[var(--muted-foreground)]"><span style="color:var(--error)">Clashes:</span> ${esc(dislikes)}</div>` : ''}
+        `;
+        showTooltip(html, e.clientX, e.clientY);
+        return;
+      }
+
+      const statTarget = target?.closest<HTMLElement>('[data-stat-tip]');
+      if (statTarget && statTarget.dataset.statTip && state) {
+        const key = statTarget.dataset.statTip as StatKey;
+        const sDef = STAT_DEFS.find((s) => s.key === key);
+        if (!sDef) return;
+        const eff = getEffectiveStats(state.commander)[key];
+        const rows = eff.sources
+          .map(
+            (src) =>
+              `<div class="flex justify-between gap-4"><span>${esc(src.label)}</span><span class="font-mono">${src.label === 'Base' ? src.delta : fmtSigned(src.delta)}</span></div>`,
+          )
+          .join('');
+        const html = `
+          <div class="font-bold">${sDef.label}: <span class="font-mono">${eff.total}</span></div>
+          <p class="text-[var(--muted-foreground)] mt-0.5">${esc(sDef.desc)}</p>
+          <div class="mt-1.5 pt-1.5 border-t border-[var(--card-border)] space-y-0.5">${rows}</div>
+        `;
+        showTooltip(html, e.clientX, e.clientY);
+        return;
+      }
+
+      const cardTarget = target?.closest<HTMLElement>('[data-card-preview]');
+      if (cardTarget?.dataset.cardPreview) {
+        showCardPreview(cardTarget.dataset.cardPreview, e.clientX, e.clientY);
+      }
+    },
+    { signal },
+  );
+
+  document.addEventListener(
+    'mousemove',
+    (e) => {
+      if (activePreviewCardName && cardPreviewEl && !cardPreviewEl.classList.contains('hidden')) {
+        positionPopover(cardPreviewEl, e.clientX, e.clientY, 18);
+      }
+    },
+    { signal },
+  );
+
+  document.addEventListener(
+    'mouseout',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      const related = e.relatedTarget as HTMLElement | null;
+      const traitTarget = target?.closest<HTMLElement>('[data-trait-tip]');
+      const statTarget = target?.closest<HTMLElement>('[data-stat-tip]');
+      if (traitTarget || statTarget) {
+        if (!related || (!traitTarget?.contains(related) && !statTarget?.contains(related))) {
+          hideTooltip();
+        }
+      }
+      const cardTarget = target?.closest<HTMLElement>('[data-card-preview]');
+      if (cardTarget) {
+        const nextCard = related?.closest?.<HTMLElement>('[data-card-preview]');
+        if (!nextCard || nextCard.dataset.cardPreview !== cardTarget.dataset.cardPreview) {
+          hideCardPreview();
+        }
+      }
+    },
+    { signal },
+  );
+
+  window.addEventListener(
+    'scroll',
+    () => {
+      hideCardPreview();
+      hideTooltip();
+    },
+    { capture: true, signal },
+  );
+
+  byId<HTMLSelectElement>('preset-select')?.addEventListener(
+    'change',
+    (e) => {
+      const val = (e.target as HTMLSelectElement).value;
+      if (val === '__custom__') return;
+      loadPreset(val);
+    },
+    { signal },
+  );
+
+  byId('btn-next-turn')?.addEventListener('click', handleAdvanceTurn, { signal });
+  byId('btn-open-import')?.addEventListener('click', openImportModal, { signal });
+  byId('btn-close-import')?.addEventListener('click', closeImportModal, { signal });
+  byId('btn-close-minion-modal')?.addEventListener('click', closeMinionModal, { signal });
+  byId('btn-back-to-paste')?.addEventListener(
+    'click',
+    () => {
+      byId('import-step-review')?.classList.add('hidden');
+      byId('import-step-input')?.classList.remove('hidden');
+    },
+    { signal },
+  );
+  byId('btn-parse-deck')?.addEventListener('click', () => {
+    void handleParseDeck();
+  }, { signal });
+
+  byId('btn-load-sample-paste')?.addEventListener(
+    'click',
+    () => {
+      const paste = byId<HTMLTextAreaElement>('deck-paste-area');
+      if (!paste) return;
+      paste.value = `Commander:
+1 Yuriko, the Tiger's Shadow *CMDR*
+
+Creatures:
+1 Ornithopter
+1 Changeling Outcast
+1 Baleful Strix
+1 Sakashima's Student
+1 Fallen Shinobi
+1 Ingenious Infiltrator
+1 Opposition Agent
+1 Thassa's Oracle
+1 Consecrated Sphinx
+
+Spells:
+1 Sol Ring
+1 Arcane Signet
+1 Brainstorm
+1 Cyclonic Rift
+1 Rhystic Study
+1 Counterspell
+1 Deadly Rollick
+1 Demonic Tutor
+1 Lightning Greaves
+1 Command Tower`;
+    },
+    { signal },
+  );
+
+  byId('btn-launch-deck')?.addEventListener(
+    'click',
+    () => {
+      const cmdrIdx = pendingParsedCards.findIndex((c) => c.isSelectedCommander);
+      if (cmdrIdx === -1) return;
+      const cmdrCard = pendingParsedCards[cmdrIdx];
+      const creatures = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat === 'creature');
+      const spells = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat !== 'creature');
+      const sel = byId<HTMLSelectElement>('preset-select');
+      if (sel) {
+        let customOpt = sel.querySelector<HTMLOptionElement>('option[value="__custom__"]');
+        if (!customOpt) {
+          customOpt = document.createElement('option');
+          customOpt.value = '__custom__';
+          sel.appendChild(customOpt);
+        }
+        customOpt.textContent = `Custom: ${cmdrCard.name}`;
+        sel.value = '__custom__';
+      }
+      closeImportModal();
+      startNewSimulation(
+        createInitialState(`${cmdrCard.name} — Custom Deck`, cmdrCard, creatures, spells),
+      );
+    },
+    { signal },
+  );
+
+  const fileInput = byId<HTMLInputElement>('deck-file-input');
+  const dropZone = byId('drop-zone');
+  const readDeckFile = (file?: File) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const paste = byId<HTMLTextAreaElement>('deck-paste-area');
+      if (paste) paste.value = String(reader.result || '');
+      const st = byId('import-status');
+      if (st) {
+        st.textContent = `Loaded "${file.name}" (${file.size.toLocaleString()} bytes). Click "Parse & Review Deck" to continue!`;
+        st.classList.remove('hidden');
+      }
+    };
+    reader.readAsText(file);
+  };
+  fileInput?.addEventListener('change', (e) => {
+    readDeckFile((e.target as HTMLInputElement).files?.[0]);
+  }, { signal });
+  dropZone?.addEventListener(
+    'dragover',
+    (e) => {
+      e.preventDefault();
+      dropZone.style.borderColor = 'var(--primary)';
+    },
+    { signal },
+  );
+  dropZone?.addEventListener(
+    'dragleave',
+    () => {
+      dropZone.style.borderColor = 'var(--border)';
+    },
+    { signal },
+  );
+  dropZone?.addEventListener(
+    'drop',
+    (e) => {
+      e.preventDefault();
+      dropZone.style.borderColor = 'var(--border)';
+      readDeckFile((e as DragEvent).dataTransfer?.files?.[0]);
+    },
+    { signal },
+  );
+
+  byId('btn-pep-talk')?.addEventListener(
+    'click',
+    () => {
+      if (!state) return;
+      const res = rallyThe99(state);
+      if (!res) return;
+      showFeedbackBox(res.message, res.tone);
+      renderAll();
+    },
+    { signal },
+  );
+
+  byId('btn-unwind')?.addEventListener(
+    'click',
+    () => {
+      if (!state) return;
+      const res = deStressCommander(state);
+      if (!res) return;
+      showFeedbackBox(res.message, res.tone);
+      renderAll();
+    },
+    { signal },
+  );
+
+  byId('btn-keep-playing')?.addEventListener(
+    'click',
+    () => {
+      byId('milestone-banner')?.classList.add('hidden');
+      if (state && state.authority <= 0) state.authority = 20;
+      renderAll();
+    },
+    { signal },
+  );
+
+  byId('btn-restart-deck')?.addEventListener(
+    'click',
+    () => {
+      const val = byId<HTMLSelectElement>('preset-select')?.value || 'krenko';
+      if (val === '__custom__' && pendingParsedCards.length > 0) {
+        byId('btn-launch-deck')?.click();
+      } else {
+        loadPreset(val === '__custom__' ? 'krenko' : val);
+      }
+    },
+    { signal },
+  );
+
+  document.querySelectorAll<HTMLElement>('.center-tab').forEach((btn) => {
+    btn.addEventListener(
+      'click',
+      () => {
+        activeTab = btn.dataset.tab || 'event';
+        renderCenterColumn();
+      },
+      { signal },
+    );
+  });
+  byId('minion-search')?.addEventListener('input', renderMinionRoster, { signal });
+  byId('minion-sort')?.addEventListener('change', renderMinionRoster, { signal });
+  byId('spell-search')?.addEventListener('input', renderSpellbook, { signal });
+  document.querySelectorAll<HTMLElement>('.minion-filter').forEach((btn) => {
+    btn.addEventListener(
+      'click',
+      () => {
+        minionFilter = btn.dataset.filter || 'all';
+        renderMinionRoster();
+      },
+      { signal },
+    );
+  });
+
+  document.addEventListener(
+    'click',
+    (e) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      if (target.closest('[data-dismiss-feedback]')) {
+        byId('interaction-feedback')?.classList.add('hidden');
+        return;
+      }
+
+      const choiceBtn = target.closest<HTMLElement>('[data-choice-idx]');
+      if (choiceBtn && state && state.currentEvent && !state.eventResolved) {
+        const idx = parseInt(choiceBtn.dataset.choiceIdx || '-1', 10);
+        const res = resolveEventChoice(state, idx);
+        if (res) {
+          showMilestone(res.milestone);
+          renderAll();
+        }
+        return;
+      }
+
+      if (target.closest('#btn-event-next-turn')) {
+        handleAdvanceTurn();
+        return;
+      }
+
+      const openM = target.closest<HTMLElement>('[data-open-minion]');
+      if (openM?.dataset.openMinion) {
+        inspectedMinionId = openM.dataset.openMinion;
+        renderMinionModal(inspectedMinionId);
+        return;
+      }
+
+      const actBtn = target.closest<HTMLElement>('[data-minion-action]');
+      if (actBtn && state && actBtn.dataset.minionId && actBtn.dataset.minionAction) {
+        const res = enginePerformMinionAction(
+          state,
+          actBtn.dataset.minionId,
+          actBtn.dataset.minionAction as MinionActionType,
+        );
+        if (res) {
+          showFeedbackBox(res.message, res.tone);
+          renderAll();
+        }
+        return;
+      }
+
+      const roleBtn = target.closest<HTMLElement>('[data-assign-role]');
+      if (roleBtn && state && roleBtn.dataset.minionId) {
+        const raw = roleBtn.dataset.assignRole;
+        const role: CourtRole = raw === 'NONE' || !raw ? null : (raw as CourtRole);
+        const res = engineAssignRole(state, roleBtn.dataset.minionId, role);
+        if (res) {
+          showFeedbackBox(res.message, res.tone);
+          renderAll();
+        }
+        return;
+      }
+
+      const sbBtn = target.closest<HTMLElement>('[data-toggle-sb]');
+      if (sbBtn && state && sbBtn.dataset.toggleSb) {
+        if (engineToggleSideboard(state, sbBtn.dataset.toggleSb)) {
+          renderAll();
+        }
+        return;
+      }
+
+      const moveSpBtn = target.closest<HTMLElement>('[data-move-to-spell]');
+      if (moveSpBtn && state && moveSpBtn.dataset.moveToSpell) {
+        if (engineMoveMinionToSpellbook(state, moveSpBtn.dataset.moveToSpell)) {
+          closeMinionModal();
+          renderAll();
+        }
+        return;
+      }
+
+      const revFilterBtn = target.closest<HTMLElement>('[data-review-filter]');
+      if (revFilterBtn?.dataset.reviewFilter) {
+        reviewFilter = revFilterBtn.dataset.reviewFilter;
+        renderReviewList();
+        return;
+      }
+
+      const castBtn = target.closest<HTMLElement>('[data-cast-spell]');
+      if (castBtn && state && castBtn.dataset.castSpell) {
+        const sp = state.spells.find((s) => s.id === castBtn.dataset.castSpell);
+        if (sp) {
+          drawNextSpellEvent(state, sp);
+          activeTab = 'event';
+          renderAll();
+        }
+        return;
+      }
+
+      const crownBtn = target.closest<HTMLElement>('[data-review-crown]');
+      if (crownBtn?.dataset.reviewCrown) {
+        const idx = parseInt(crownBtn.dataset.reviewCrown, 10);
+        pendingParsedCards.forEach((c, i) => {
+          c.isSelectedCommander = i === idx;
+          if (i === idx) {
+            c.cat = 'creature';
+            if (!c.stats) {
+              const gen = buildProceduralStatsAndTraits(c.name, 'Legendary Creature', c.colors);
+              c.stats = gen.stats;
+              c.traits = gen.traits;
+            }
+          }
+        });
+        renderReviewList();
+        return;
+      }
+
+      const toggleBtn = target.closest<HTMLElement>('[data-review-toggle]');
+      if (toggleBtn?.dataset.reviewToggle) {
+        const idx = parseInt(toggleBtn.dataset.reviewToggle, 10);
+        const card = pendingParsedCards[idx];
+        if (card && !card.isSelectedCommander) {
+          if (card.cat === 'creature') {
+            card.cat = 'sorcery';
+          } else {
+            card.cat = 'creature';
+            if (!card.stats) {
+              const gen = buildProceduralStatsAndTraits(card.name, 'Creature', card.colors);
+              card.stats = gen.stats;
+              card.traits = gen.traits;
+            }
+          }
+          renderReviewList();
+        }
+        return;
+      }
+
+      if (target.id === 'minion-modal') closeMinionModal();
+      if (target.id === 'import-modal') closeImportModal();
+    },
+    { signal },
+  );
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape') {
+        hideCardPreview();
+        hideTooltip();
+        closeMinionModal();
+        closeImportModal();
+      }
+    },
+    { signal },
+  );
+
+  // Light/Dark theme toggle
+  const savedTheme = (() => {
+    try {
+      return localStorage.getItem('czc_theme');
+    } catch {
+      return null;
+    }
+  })();
+  if (
+    savedTheme === 'light' ||
+    (!savedTheme && window.matchMedia?.('(prefers-color-scheme: light)').matches)
+  ) {
+    document.documentElement.classList.add('light');
+  }
+  const themeBtn = byId('btn-theme-toggle');
+  if (themeBtn) {
+    const syncThemeBtn = () => {
+      const isLight = document.documentElement.classList.contains('light');
+      themeBtn.textContent = isLight ? '☾ Dark' : '☀ Light';
+    };
+    syncThemeBtn();
+    themeBtn.addEventListener(
+      'click',
+      () => {
+        document.documentElement.classList.toggle('light');
+        const isLight = document.documentElement.classList.contains('light');
+        try {
+          localStorage.setItem('czc_theme', isLight ? 'light' : 'dark');
+        } catch {
+          // Ignore private browsing storage restrictions
+        }
+        syncThemeBtn();
+      },
+      { signal },
+    );
+  }
+
+  // Boot immediately into Krenko's chaotic goblin court!
+  loadPreset('krenko');
+
+  return () => {
+    controller.abort();
+  };
+}
