@@ -37,6 +37,7 @@ import {
   type StatKey,
   type Stats,
 } from '@commanders-court/engine';
+import { renderInlineManaInEscaped, renderPips } from '../mana/manaSymbols.js';
 
 interface CardLike {
   name: string;
@@ -53,15 +54,6 @@ interface CardLike {
   permTraits?: string[];
   traits?: string[] | null;
 }
-
-const MANA_LABELS: Record<string, string> = {
-  W: 'White',
-  U: 'Blue',
-  B: 'Black',
-  R: 'Red',
-  G: 'Green',
-  C: 'Colorless',
-};
 
 const ART_PALETTE: Record<string, [string, string, string]> = {
   W: ['#f5edd2', '#d7c288', '#8a7340'],
@@ -240,80 +232,8 @@ export function mountLegacyCourt(): () => void {
   );
 
   /* =========================================================================
-     MANA SYMBOLS, RICH TEXT, CARD ART & HOVER PREVIEW RENDERING
+     RICH TEXT, CARD ART & HOVER PREVIEW RENDERING
      ========================================================================= */
-  function renderManaSymbol(sym: string, inline = false): string {
-    const s = String(sym || 'C').trim().toUpperCase();
-    const cls = inline ? 'mana-pip mana-inline' : 'mana-pip';
-    const title = MANA_LABELS[s] ? `${MANA_LABELS[s]} mana` : `${s} generic mana`;
-    let svg = '';
-    if (s === 'W') {
-      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="12" fill="#f9f3d8"/>
-        <circle cx="12" cy="12" r="4.1" fill="#2c2416"/>
-        <g fill="#2c2416">
-          <polygon points="12,2.2 13.3,6.7 10.7,6.7"/>
-          <polygon points="12,21.8 13.3,17.3 10.7,17.3"/>
-          <polygon points="2.2,12 6.7,10.7 6.7,13.3"/>
-          <polygon points="21.8,12 17.3,10.7 17.3,13.3"/>
-          <polygon points="5.1,5.1 9.1,7.3 7.3,9.1"/>
-          <polygon points="18.9,18.9 14.9,16.7 16.7,14.9"/>
-          <polygon points="18.9,5.1 16.7,9.1 14.9,7.3"/>
-          <polygon points="5.1,18.9 7.3,14.9 9.1,16.7"/>
-        </g>
-      </svg>`;
-    } else if (s === 'U') {
-      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="12" fill="#aae0fa"/>
-        <path d="M12 3.6 C12 3.6 17.7 10.4 17.7 14.3 A5.7 5.7 0 1 1 6.3 14.3 C6.3 10.4 12 3.6 12 3.6 Z" fill="#102538"/>
-        <path d="M9.6 14.7 A2.6 2.6 0 0 0 11.7 17.2 C10.4 16.8 9.9 15.8 9.6 14.7 Z" fill="#aae0fa" opacity="0.85"/>
-      </svg>`;
-    } else if (s === 'B') {
-      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="12" fill="#cbc2bf"/>
-        <path d="M12 4.1 C7.9 4.1 5.4 7.0 5.4 10.7 C5.4 12.9 6.5 14.5 7.9 15.5 L8.2 18.6 L10.2 18.6 L10.4 16.8 L11.5 16.8 L11.5 18.7 L12.6 18.7 L12.6 16.8 L13.7 16.8 L13.9 18.6 L15.9 18.6 L16.2 15.5 C17.6 14.5 18.6 12.9 18.6 10.7 C18.6 7.0 16.1 4.1 12 4.1 Z" fill="#171316"/>
-        <circle cx="9.2" cy="11.2" r="1.9" fill="#cbc2bf"/>
-        <circle cx="14.8" cy="11.2" r="1.9" fill="#cbc2bf"/>
-        <polygon points="12,12.6 11.0,14.8 13.0,14.8" fill="#cbc2bf"/>
-      </svg>`;
-    } else if (s === 'R') {
-      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="12" fill="#f9aa8f"/>
-        <path d="M14.3 3.7 C15.2 6.7 12.9 8.4 11.3 9.7 C9.8 10.9 8.7 12.3 9.2 14.4 C9.6 15.9 11.0 16.7 12.4 16.5 C11.1 15.5 11.1 13.8 12.2 12.7 C13.2 11.8 14.7 12.4 14.9 13.8 C15.1 15.2 14.2 16.4 13.1 17.0 C15.8 16.6 17.9 14.4 18.0 11.5 C18.1 8.8 16.3 6.8 15.6 5.4 C15.2 4.7 14.7 4.1 14.3 3.7 Z M11.9 19.6 C8.3 19.6 5.9 16.9 6.0 13.4 C6.1 10.4 8.2 8.4 10.3 6.7 C11.5 5.7 12.5 4.7 12.7 3.5 C16.3 5.2 18.7 8.4 18.6 12.3 C18.5 16.5 15.6 19.6 11.9 19.6 Z" fill="#1f100b" fill-rule="evenodd"/>
-      </svg>`;
-    } else if (s === 'G') {
-      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="12" fill="#9bd3ae"/>
-        <path d="M12 3.8 C9.6 3.8 8.0 5.1 7.7 6.8 C6.0 7.2 4.8 8.7 4.8 10.5 C4.8 12.6 6.4 14.2 8.6 14.2 C9.4 14.2 10.1 14.0 10.7 13.6 L10.7 17.1 L8.5 19.2 L15.5 19.2 L13.3 17.1 L13.3 13.6 C13.9 14.0 14.6 14.2 15.4 14.2 C17.6 14.2 19.2 12.6 19.2 10.5 C19.2 8.7 18.0 7.2 16.3 6.8 C16.0 5.1 14.4 3.8 12 3.8 Z" fill="#112416"/>
-        <circle cx="9.2" cy="9.4" r="1.25" fill="#9bd3ae" opacity="0.35"/>
-        <circle cx="14.6" cy="10.0" r="1.15" fill="#9bd3ae" opacity="0.35"/>
-      </svg>`;
-    } else if (s === 'C') {
-      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="12" fill="#ccc2c0"/>
-        <path d="M12 3.6 Q13.3 10.7 20.4 12 Q13.3 13.3 12 20.4 Q10.7 13.3 3.6 12 Q10.7 10.7 12 3.6 Z" fill="#1b1817"/>
-        <circle cx="12" cy="12" r="2.1" fill="#ccc2c0"/>
-      </svg>`;
-    } else {
-      const fs = s.length > 1 ? 11.5 : 14;
-      svg = `<svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="12" cy="12" r="12" fill="#cac5c0"/>
-        <text x="12" y="16.8" text-anchor="middle" font-size="${fs}" font-weight="800" font-family="Georgia, serif" fill="#181615">${esc(s)}</text>
-      </svg>`;
-    }
-    return `<span class="${cls}" title="${esc(title)}" role="img" aria-label="${esc(title)}">${svg}</span>`;
-  }
-
-  function renderPips(colors?: ManaColor[], manaCost: string | null = null): string {
-    if (manaCost && /\{[^}]+\}/.test(manaCost)) {
-      const syms = [...manaCost.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]);
-      if (syms.length) return syms.map((sym) => renderManaSymbol(sym, false)).join('');
-    }
-    return (colors && colors.length ? colors : (['C'] as ManaColor[]))
-      .map((c) => renderManaSymbol(c, false))
-      .join('');
-  }
-
   function getKnownCardLookup(): Map<string, string> {
     const map = new Map<string, string>();
     const add = (name?: string) => {
@@ -327,12 +247,6 @@ export function mountLegacyCourt(): () => void {
     }
     ICONIC_PROSE_CARDS.forEach(add);
     return map;
-  }
-
-  function renderInlineManaInEscaped(escapedStr: string): string {
-    return escapedStr.replace(/\{([WUBRGCX]|\d{1,2})\}/g, (_, sym: string) =>
-      renderManaSymbol(sym, true),
-    );
   }
 
   function formatRichText(text: unknown): string {
