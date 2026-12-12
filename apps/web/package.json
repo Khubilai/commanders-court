@@ -1,5 +1,5 @@
 {
-  "name": "@czc/web",
+  "name": "@commanders-court/web",
   "version": "0.2.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@czc/engine": "workspace:*",
+    "@commanders-court/engine": "workspace:*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

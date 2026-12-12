@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { z } from 'zod';
-import type { ScryfallCardData } from '@czc/engine';
+import type { ScryfallCardData } from '@commanders-court/engine';
 import { CourtDatabase } from './db.js';
 import { fetchScryfallCollection } from './scryfall.js';
 

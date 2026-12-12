@@ -33,7 +33,7 @@ import {
   type MilestoneInfo,
   type MinionActionType,
   type StatKey,
-} from '@czc/engine';
+} from '@commanders-court/engine';
 
 declare global {
   interface Window {
@@ -1769,7 +1769,7 @@ Spells:
   // Light/Dark theme toggle
   const savedTheme = (() => {
     try {
-      return localStorage.getItem('czc_theme');
+      return localStorage.getItem('commanders_court_theme');
     } catch {
       return null;
     }
@@ -1793,7 +1793,7 @@ Spells:
         document.documentElement.classList.toggle('light');
         const isLight = document.documentElement.classList.contains('light');
         try {
-          localStorage.setItem('czc_theme', isLight ? 'light' : 'dark');
+          localStorage.setItem('commanders_court_theme', isLight ? 'light' : 'dark');
         } catch {
           // Ignore private browsing storage restrictions
         }

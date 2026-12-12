@@ -1,21 +1,21 @@
-# Command Zone Court — Agent Guidelines (`AGENTS.md`)
+# Commander's Court — Agent Guidelines (`AGENTS.md`)
 
 This file is the always-on project brief for AI coding agents working in `Khubilai/commanders-court`.
 
 ## Project Vision
-**Command Zone Court** is a Crusader Kings-inspired **Magic: The Gathering Commander** trait, opinion, and spell-event simulator. Players upload a Commander decklist (or choose a preset deck), play as their **Commander**, manage a living court of creature minions from their 99, and navigate funny, chaotic events driven by the non-creature spells in the deck.
+**Commander's Court** is a Crusader Kings-inspired **Magic: The Gathering Commander** trait, opinion, and spell-event simulator. Players upload a Commander decklist (or choose a preset deck), play as their **Commander**, manage a living court of creature minions from their 99, and navigate funny, chaotic events driven by the non-creature spells in the deck.
 
 For detailed mechanics, tone, and architecture, read `DESIGN.md` before designing new features.
 
 ## Architecture Overview
 pnpm workspace monorepo deployed as a single full-stack Node.js web server (with Docker + SQLite):
-- `packages/engine` (`@czc/engine`) — Pure, UI-agnostic TypeScript simulation engine, MTG card library, traits, deck parser, opinion math, and spell events.
-- `apps/api` (`@czc/api`) — Node.js 22 + Hono + SQLite (`node:sqlite`) backend serving `/api/*` (Scryfall cache proxy, campaign saves, shareable Chronicles) and static web assets in production.
-- `apps/web` (`@czc/web`) — React 19 + TypeScript + Vite + Tailwind CSS v4 browser application.
+- `packages/engine` (`@commanders-court/engine`) — Pure, UI-agnostic TypeScript simulation engine, MTG card library, traits, deck parser, opinion math, and spell events.
+- `apps/api` (`@commanders-court/api`) — Node.js 22 + Hono + SQLite (`node:sqlite`) backend serving `/api/*` (Scryfall cache proxy, campaign saves, shareable Chronicles) and static web assets in production.
+- `apps/web` (`@commanders-court/web`) — React 19 + TypeScript + Vite + Tailwind CSS v4 browser application.
 
 ## Where Current Goals Live
 - **Active tasks & bugs**: Open GitHub Issues (`gh issue list -R Khubilai/commanders-court`)
-- **Roadmap & release phases**: Issue `#7` (`[Project Plan] Command Zone Court Roadmap`) and GitHub Milestones (`v0.2`, `v0.3`, etc.)
+- **Roadmap & release phases**: Issue `#7` (`Commander's Court Roadmap`) and GitHub Milestones (`v0.2`, `v0.3`, etc.)
 
 ## Non-Negotiable Product Guardrails
 1. **Only Creature (Summon) spells belong in the Court**: Never classify Lands, Planeswalkers, non-creature Artifacts, non-creature Enchantments, Instants, or Sorceries as Court characters. Unknown cards default safely to Spell Events, never fake minions. For double-faced cards, check the front face.
@@ -23,7 +23,7 @@ pnpm workspace monorepo deployed as a single full-stack Node.js web server (with
 3. **Original card preview on hover**: Every mention or reference to a Magic card (in prose, Chronicle, events, roster, modals, spellbook, and deck review) must display the original Magic card image on hover, with a clean fallback frame while loading or offline.
 4. **Clean, unobtrusive card art**: Use cropped card art (`art_crop`) as subtle banners and compact avatars with graceful SVG fallbacks—never broken image icons or noisy full-card clutter inline.
 5. **Funny, dynamic tone**: Interactions between Commander and minions should feel alive, playful, and steeped in Commander table humor and Crusader Kings court drama.
-6. **Self-contained browser web app + server**: Keep gameplay instant and client-side via `@czc/engine`, backed by the lightweight Hono + SQLite server (runnable locally via `pnpm dev` or hosted in a single Docker container), with both dark and light themes working cleanly.
+6. **Self-contained browser web app + server**: Keep gameplay instant and client-side via `@commanders-court/engine`, backed by the lightweight Hono + SQLite server (runnable locally via `pnpm dev` or hosted in a single Docker container), with both dark and light themes working cleanly.
 
 ## Development & GitHub Workflow
 - **Never push directly to `main`**: Always create a descriptive feature branch (e.g., `trait-editor`, `faction-wars`, `fix-parser`) off `main`.

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ChronicleEntry, ScryfallCardData } from '@czc/engine';
+import type { ChronicleEntry, ScryfallCardData } from '@commanders-court/engine';
 
 export interface SavedCampaignSummary {
   id: string;

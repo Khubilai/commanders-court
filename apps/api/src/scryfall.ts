@@ -1,4 +1,4 @@
-import type { ScryfallCardData } from '@czc/engine';
+import type { ScryfallCardData } from '@commanders-court/engine';
 
 export async function fetchScryfallCollection(
   names: string[],
@@ -22,7 +22,7 @@ export async function fetchScryfallCollection(
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
-          'User-Agent': 'CommandZoneCourt/0.2 (+https://github.com/Khubilai/commanders-court)',
+          'User-Agent': 'CommandersCourt/0.2 (+https://github.com/Khubilai/commanders-court)',
         },
         body: JSON.stringify({
           identifiers: batch.map((name) => ({ name })),

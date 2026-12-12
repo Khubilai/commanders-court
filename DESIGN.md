@@ -1,4 +1,4 @@
-# Command Zone Court — Game Design & Architecture (`DESIGN.md`)
+# Commander's Court — Game Design & Architecture (`DESIGN.md`)
 
 ## 1. Core Fantasy & Tone
 What if your Magic: The Gathering Commander deck actually lived together in the Command Tower like a dysfunctional Crusader Kings court?
@@ -72,7 +72,7 @@ Each turn the player has **2 Action Points (AP)** plus an active **Spell Event**
 - **Hover Previews**: Any card mention in prose or UI shows a floating preview of the original Scryfall card (`version=normal`) with instant repeat-hover caching.
 - **Mana Symbols**: Custom inline SVG mana pips for `W`, `U`, `B`, `R`, `G`, `C`, and generic numerals.
 - **Architecture**: Full-stack TypeScript monorepo managed with `pnpm` workspaces and packaged as a single self-contained Docker server:
-  - `packages/engine` (`@czc/engine`): Pure, UI-agnostic TypeScript simulation engine (traits, ~295-card staple DB, decklist parser, opinion math, turn loop, signature & procedural spell events) with Vitest tests.
-  - `apps/api` (`@czc/api`): Node.js 22 + Hono + SQLite (`node:sqlite`) backend providing `/api/health`, SQLite-cached `/api/cards/collection` Scryfall proxy, `/api/campaigns` persistence, `/api/chronicles` sharing, and production static serving of the web app.
-  - `apps/web` (`@czc/web`): React 19 + TypeScript + Vite + Tailwind CSS v4 frontend (Phase 1 hosts the full court UI via `@czc/engine` inside the React shell, ready for incremental React component migration in Phase 2).
+  - `packages/engine` (`@commanders-court/engine`): Pure, UI-agnostic TypeScript simulation engine (traits, ~295-card staple DB, decklist parser, opinion math, turn loop, signature & procedural spell events) with Vitest tests.
+  - `apps/api` (`@commanders-court/api`): Node.js 22 + Hono + SQLite (`node:sqlite`) backend providing `/api/health`, SQLite-cached `/api/cards/collection` Scryfall proxy, `/api/campaigns` persistence, `/api/chronicles` sharing, and production static serving of the web app.
+  - `apps/web` (`@commanders-court/web`): React 19 + TypeScript + Vite + Tailwind CSS v4 frontend (Phase 1 hosts the full court UI via `@commanders-court/engine` inside the React shell, ready for incremental React component migration in Phase 2).
 

@@ -4,7 +4,7 @@ import { mountLegacyCourt } from './legacy/mountLegacyCourt';
 
 /**
  * Phase 1 React 19 application shell.
- * Hosts the existing full Command Zone Court UI wired to @czc/engine and /api,
+ * Hosts the existing full Commander's Court UI wired to @commanders-court/engine and /api,
  * allowing incremental component-by-component React migration in follow-up PRs.
  */
 export function App() {
