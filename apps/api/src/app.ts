@@ -1,0 +1,150 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Hono } from 'hono';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { z } from 'zod';
+import type { ScryfallCardData } from '@czc/engine';
+import { CourtDatabase } from './db.js';
+import { fetchScryfallCollection } from './scryfall.js';
+
+export interface CreateAppOptions {
+  db: CourtDatabase;
+  webDistDir?: string | null;
+  fetchImpl?: typeof fetch;
+}
+
+const cardCollectionSchema = z.object({
+  names: z.array(z.string().min(1).max(200)).min(1).max(150),
+});
+
+const saveCampaignSchema = z.object({
+  id: z.string().min(1).max(64).optional(),
+  deckName: z.string().min(1).max(200),
+  commanderName: z.string().min(1).max(200),
+  turn: z.number().int().min(1),
+  state: z.record(z.unknown()),
+});
+
+const chronicleEntrySchema = z.object({
+  turn: z.number().int().min(1),
+  text: z.string().min(1),
+  tone: z.enum(['neutral', 'good', 'warn', 'bad']),
+});
+
+const saveChronicleSchema = z.object({
+  deckName: z.string().min(1).max(200),
+  commanderName: z.string().min(1).max(200),
+  turns: z.number().int().min(1),
+  entries: z.array(chronicleEntrySchema).min(1).max(200),
+});
+
+export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch }: CreateAppOptions) {
+  const app = new Hono();
+
+  app.get('/api/health', (c) => {
+    const stats = db.getStats();
+    return c.json({
+      status: 'ok',
+      service: 'commanders-court-api',
+      version: '0.2.0',
+      ...stats,
+    });
+  });
+
+  app.post('/api/cards/collection', async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = cardCollectionSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid request body', details: parsed.error.flatten() }, 400);
+    }
+
+    const uniqueNames = [...new Set(parsed.data.names.map((n) => n.trim()).filter(Boolean))];
+    const cachedMap = db.getCachedCards(uniqueNames);
+    const missingNames = uniqueNames.filter((name) => !cachedMap.has(name.toLowerCase()));
+
+    let fetchedCards: ScryfallCardData[] = [];
+    if (missingNames.length > 0) {
+      fetchedCards = await fetchScryfallCollection(missingNames, fetchImpl);
+      db.upsertCachedCards(fetchedCards);
+    }
+
+    const deduped = new Map<string, ScryfallCardData>();
+    for (const card of cachedMap.values()) deduped.set(card.name.toLowerCase(), card);
+    for (const card of fetchedCards) deduped.set(card.name.toLowerCase(), card);
+
+    return c.json({
+      cards: [...deduped.values()],
+      cachedCount: cachedMap.size,
+      fetchedCount: fetchedCards.length,
+    });
+  });
+
+  app.get('/api/campaigns', (c) => {
+    return c.json({ campaigns: db.listCampaigns() });
+  });
+
+  app.post('/api/campaigns', async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = saveCampaignSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid campaign payload', details: parsed.error.flatten() }, 400);
+    }
+    const id = parsed.data.id ?? crypto.randomUUID();
+    const saved = db.saveCampaign({
+      id,
+      deckName: parsed.data.deckName,
+      commanderName: parsed.data.commanderName,
+      turn: parsed.data.turn,
+      state: parsed.data.state,
+    });
+    return c.json({ campaign: saved }, 201);
+  });
+
+  app.get('/api/campaigns/:id', (c) => {
+    const campaign = db.getCampaign(c.req.param('id'));
+    if (!campaign) return c.json({ error: 'Campaign not found' }, 404);
+    return c.json({ campaign });
+  });
+
+  app.delete('/api/campaigns/:id', (c) => {
+    const deleted = db.deleteCampaign(c.req.param('id'));
+    if (!deleted) return c.json({ error: 'Campaign not found' }, 404);
+    return c.json({ deleted: true });
+  });
+
+  app.post('/api/chronicles', async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = saveChronicleSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid chronicle payload', details: parsed.error.flatten() }, 400);
+    }
+    const id = crypto.randomBytes(6).toString('base64url');
+    const chronicle = db.saveChronicle({
+      id,
+      deckName: parsed.data.deckName,
+      commanderName: parsed.data.commanderName,
+      turns: parsed.data.turns,
+      entries: parsed.data.entries,
+    });
+    return c.json({ chronicle }, 201);
+  });
+
+  app.get('/api/chronicles/:id', (c) => {
+    const chronicle = db.getChronicle(c.req.param('id'));
+    if (!chronicle) return c.json({ error: 'Chronicle not found' }, 404);
+    return c.json({ chronicle });
+  });
+
+  // Serve compiled Vite web frontend in production when WEB_DIST_DIR exists
+  if (webDistDir && fs.existsSync(path.join(webDistDir, 'index.html'))) {
+    const relativeRoot = path.relative(process.cwd(), webDistDir) || '.';
+    app.use('/*', serveStatic({ root: relativeRoot }));
+    app.get('*', (c) => {
+      const html = fs.readFileSync(path.join(webDistDir, 'index.html'), 'utf8');
+      return c.html(html);
+    });
+  }
+
+  return app;
+}

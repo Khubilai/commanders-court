@@ -1,0 +1,250 @@
+export type ManaColor = 'W' | 'U' | 'B' | 'R' | 'G' | 'C';
+
+export type StatKey = 'might' | 'cunning' | 'charisma' | 'arcana' | 'greed';
+
+export type CardCategory =
+  | 'creature'
+  | 'instant'
+  | 'sorcery'
+  | 'artifact'
+  | 'enchantment'
+  | 'planeswalker'
+  | 'land';
+
+export type CourtRole = 'lieutenant' | 'jester' | 'clamp_volunteer' | null;
+
+export type MinionActionType = 'banter' | 'bribe' | 'spar' | 'scheme';
+
+export type ChronicleTone = 'neutral' | 'good' | 'warn' | 'bad';
+
+export interface StatDef {
+  key: StatKey;
+  label: string;
+  short: string;
+  desc: string;
+}
+
+export type Stats = Record<StatKey, number>;
+
+export interface StatSource {
+  label: string;
+  delta: number;
+}
+
+export interface EffectiveStat {
+  base: number;
+  mod: number;
+  total: number;
+  sources: StatSource[];
+}
+
+export type EffectiveStats = Record<StatKey, EffectiveStat>;
+
+export interface TraitDef {
+  id: string;
+  name: string;
+  kind: 'permanent' | 'temporary';
+  tone?: 'good' | 'bad' | 'neutral';
+  icon: string;
+  defaultDuration?: number;
+  stats?: Partial<Stats>;
+  sameOpinion?: number;
+  likes?: Record<string, number>;
+  dislikes?: Record<string, number>;
+  general: number;
+  stressFit?: string[];
+  stressClash?: string[];
+  flavor: string;
+}
+
+export interface TempTrait {
+  id: string;
+  turns: number;
+}
+
+export interface Memory {
+  label: string;
+  delta: number;
+  turns: number;
+}
+
+export interface CardDbEntry {
+  cat: CardCategory;
+  colors: ManaColor[];
+  types: string;
+  cmdr?: boolean;
+  manaCost?: string | null;
+  stats?: Stats;
+  traits?: string[];
+}
+
+export interface ClassifiedCard {
+  name: string;
+  cat: CardCategory;
+  colors: ManaColor[];
+  types: string;
+  cmdr: boolean;
+  explicitCmdr?: boolean;
+  isSelectedCommander?: boolean;
+  artUrl: string | null;
+  imageUrl?: string | null;
+  manaCost?: string | null;
+  stats: Stats | null;
+  traits: string[] | null;
+}
+
+export interface ScryfallImageUris {
+  art_crop?: string;
+  normal?: string;
+  small?: string;
+  large?: string;
+}
+
+export interface ScryfallCardFace {
+  name?: string;
+  mana_cost?: string;
+  type_line?: string;
+  oracle_text?: string;
+  power?: string;
+  toughness?: string;
+  image_uris?: ScryfallImageUris;
+}
+
+export interface ScryfallCardData {
+  name: string;
+  type_line?: string;
+  mana_cost?: string;
+  color_identity?: string[];
+  colors?: string[];
+  power?: string;
+  toughness?: string;
+  oracle_text?: string;
+  image_uris?: ScryfallImageUris;
+  card_faces?: ScryfallCardFace[];
+}
+
+export interface Entity {
+  id: string;
+  name: string;
+  types: string;
+  colors: ManaColor[];
+  artUrl: string | null;
+  imageUrl: string | null;
+  manaCost: string | null;
+  baseStats: Stats;
+  permTraits: string[];
+  tempTraits: TempTrait[];
+  memories: Memory[];
+  role: CourtRole;
+  sideboarded: boolean;
+  interactedThisTurn: boolean;
+}
+
+export interface SpellCard {
+  id: string;
+  name: string;
+  cat: CardCategory;
+  colors: ManaColor[];
+  types: string;
+  artUrl: string | null;
+  imageUrl?: string | null;
+  manaCost?: string | null;
+  timesCast: number;
+}
+
+export interface Plot {
+  id: string;
+  leaderId: string;
+  title: string;
+  progress: number;
+}
+
+export interface ChronicleEntry {
+  turn: number;
+  text: string;
+  tone: ChronicleTone;
+}
+
+export interface EventChoice {
+  label: string;
+  sub: string;
+  tags?: string[];
+  special?: string;
+  stressDelta?: number;
+  run: () => string;
+}
+
+export interface SpellEvent {
+  spell: SpellCard;
+  m1: Entity | undefined;
+  m2: Entity | undefined;
+  headline: string;
+  body: string;
+  choices: EventChoice[];
+}
+
+export interface MilestoneInfo {
+  title: string;
+  desc: string;
+  tone: 'good' | 'bad';
+}
+
+export interface GameState {
+  deckName: string;
+  turn: number;
+  authority: number;
+  stress: number;
+  ap: number;
+  maxAp: number;
+  commander: Entity;
+  minions: Entity[];
+  spells: SpellCard[];
+  currentEvent: SpellEvent | null;
+  eventResolved: boolean;
+  eventOutcomeText: string;
+  plots: Plot[];
+  pairMods: Record<string, number>;
+  chronicle: ChronicleEntry[];
+  milestoneShown: string | null;
+}
+
+export interface OpinionBreakdownItem {
+  label: string;
+  delta: number;
+  category: 'kinship' | 'trait' | 'commander' | 'temp' | 'role' | 'memory' | 'authority';
+}
+
+export interface OpinionResult {
+  score: number;
+  raw: number;
+  breakdown: OpinionBreakdownItem[];
+}
+
+export interface MoodLabel {
+  label: string;
+  color: string;
+}
+
+export interface PresetDeck {
+  name: string;
+  commander: string;
+  creatures: string[];
+  spells: string[];
+}
+
+export interface ActionResult {
+  message: string;
+  tone: ChronicleTone;
+}
+
+export interface EnrichOptions {
+  apiEndpoint?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+export interface EnrichResult {
+  enrichedCount: number;
+  source: 'api' | 'scryfall' | 'fallback';
+  cards: ClassifiedCard[];
+}

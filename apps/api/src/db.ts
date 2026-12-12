@@ -1,0 +1,275 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { ChronicleEntry, ScryfallCardData } from '@czc/engine';
+
+export interface SavedCampaignSummary {
+  id: string;
+  deckName: string;
+  commanderName: string;
+  turn: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedCampaign extends SavedCampaignSummary {
+  state: unknown;
+}
+
+export interface SharedChronicle {
+  id: string;
+  deckName: string;
+  commanderName: string;
+  turns: number;
+  entries: ChronicleEntry[];
+  createdAt: string;
+}
+
+const CARD_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+export class CourtDatabase {
+  private readonly db: DatabaseSync;
+
+  constructor(dbPath: string) {
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+    }
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec('PRAGMA synchronous = NORMAL;');
+    this.migrate();
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS card_cache (
+        name_key TEXT PRIMARY KEY,
+        card_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS campaigns (
+        id TEXT PRIMARY KEY,
+        deck_name TEXT NOT NULL,
+        commander_name TEXT NOT NULL,
+        turn INTEGER NOT NULL,
+        state_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS chronicles (
+        id TEXT PRIMARY KEY,
+        deck_name TEXT NOT NULL,
+        commander_name TEXT NOT NULL,
+        turns INTEGER NOT NULL,
+        entries_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+  }
+
+  getCachedCards(names: string[]): Map<string, ScryfallCardData> {
+    const result = new Map<string, ScryfallCardData>();
+    if (names.length === 0) return result;
+    const cutoff = Date.now() - CARD_CACHE_TTL_MS;
+    const stmt = this.db.prepare(
+      'SELECT card_json, updated_at FROM card_cache WHERE name_key = ?',
+    );
+    for (const rawName of names) {
+      const key = rawName.trim().toLowerCase();
+      if (!key) continue;
+      const row = stmt.get(key) as { card_json: string; updated_at: number } | undefined;
+      if (row && row.updated_at >= cutoff) {
+        try {
+          result.set(key, JSON.parse(row.card_json) as ScryfallCardData);
+        } catch {
+          // Ignore corrupted cache rows
+        }
+      }
+    }
+    return result;
+  }
+
+  upsertCachedCards(cards: ScryfallCardData[]): void {
+    if (cards.length === 0) return;
+    const now = Date.now();
+    const stmt = this.db.prepare(
+      'INSERT INTO card_cache (name_key, card_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(name_key) DO UPDATE SET card_json = excluded.card_json, updated_at = excluded.updated_at',
+    );
+    for (const card of cards) {
+      if (!card?.name) continue;
+      const serialized = JSON.stringify(card);
+      const fullKey = card.name.toLowerCase();
+      stmt.run(fullKey, serialized, now);
+      if (card.name.includes(' // ')) {
+        const frontKey = card.name.split(' // ')[0].trim().toLowerCase();
+        stmt.run(frontKey, serialized, now);
+      }
+    }
+  }
+
+  listCampaigns(limit = 30): SavedCampaignSummary[] {
+    const stmt = this.db.prepare(
+      'SELECT id, deck_name, commander_name, turn, created_at, updated_at FROM campaigns ORDER BY updated_at DESC LIMIT ?',
+    );
+    const rows = stmt.all(limit) as Array<{
+      id: string;
+      deck_name: string;
+      commander_name: string;
+      turn: number;
+      created_at: string;
+      updated_at: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      deckName: r.deck_name,
+      commanderName: r.commander_name,
+      turn: r.turn,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  saveCampaign(input: {
+    id: string;
+    deckName: string;
+    commanderName: string;
+    turn: number;
+    state: unknown;
+  }): SavedCampaignSummary {
+    const now = new Date().toISOString();
+    const existing = this.db
+      .prepare('SELECT created_at FROM campaigns WHERE id = ?')
+      .get(input.id) as { created_at: string } | undefined;
+    const createdAt = existing?.created_at ?? now;
+
+    this.db
+      .prepare(
+        `INSERT INTO campaigns (id, deck_name, commander_name, turn, state_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           deck_name = excluded.deck_name,
+           commander_name = excluded.commander_name,
+           turn = excluded.turn,
+           state_json = excluded.state_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        input.id,
+        input.deckName,
+        input.commanderName,
+        input.turn,
+        JSON.stringify(input.state),
+        createdAt,
+        now,
+      );
+
+    return {
+      id: input.id,
+      deckName: input.deckName,
+      commanderName: input.commanderName,
+      turn: input.turn,
+      createdAt,
+      updatedAt: now,
+    };
+  }
+
+  getCampaign(id: string): SavedCampaign | null {
+    const row = this.db
+      .prepare(
+        'SELECT id, deck_name, commander_name, turn, state_json, created_at, updated_at FROM campaigns WHERE id = ?',
+      )
+      .get(id) as
+      | {
+          id: string;
+          deck_name: string;
+          commander_name: string;
+          turn: number;
+          state_json: string;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      deckName: row.deck_name,
+      commanderName: row.commander_name,
+      turn: row.turn,
+      state: JSON.parse(row.state_json),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  deleteCampaign(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM campaigns WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  saveChronicle(input: {
+    id: string;
+    deckName: string;
+    commanderName: string;
+    turns: number;
+    entries: ChronicleEntry[];
+  }): SharedChronicle {
+    const createdAt = new Date().toISOString();
+    this.db
+      .prepare(
+        'INSERT INTO chronicles (id, deck_name, commander_name, turns, entries_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        input.id,
+        input.deckName,
+        input.commanderName,
+        input.turns,
+        JSON.stringify(input.entries),
+        createdAt,
+      );
+    return { ...input, createdAt };
+  }
+
+  getChronicle(id: string): SharedChronicle | null {
+    const row = this.db
+      .prepare(
+        'SELECT id, deck_name, commander_name, turns, entries_json, created_at FROM chronicles WHERE id = ?',
+      )
+      .get(id) as
+      | {
+          id: string;
+          deck_name: string;
+          commander_name: string;
+          turns: number;
+          entries_json: string;
+          created_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      deckName: row.deck_name,
+      commanderName: row.commander_name,
+      turns: row.turns,
+      entries: JSON.parse(row.entries_json) as ChronicleEntry[],
+      createdAt: row.created_at,
+    };
+  }
+
+  getStats(): { cachedCards: number; savedCampaigns: number; sharedChronicles: number } {
+    const count = (table: 'card_cache' | 'campaigns' | 'chronicles'): number => {
+      const row = this.db.prepare(`SELECT COUNT(*) AS cnt FROM ${table}`).get() as { cnt: number };
+      return Number(row?.cnt ?? 0);
+    };
+    return {
+      cachedCards: count('card_cache'),
+      savedCampaigns: count('campaigns'),
+      sharedChronicles: count('chronicles'),
+    };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

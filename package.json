@@ -1,0 +1,24 @@
+{
+  "name": "commanders-court",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Command Zone Court — Crusader Kings-inspired MTG Commander trait, opinion, and spell-event simulator",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,yellow \"pnpm --filter @czc/api dev\" \"pnpm --filter @czc/web dev\"",
+    "dev:api": "pnpm --filter @czc/api dev",
+    "dev:web": "pnpm --filter @czc/web dev",
+    "build": "pnpm --filter @czc/engine build && pnpm --filter @czc/web build && pnpm --filter @czc/api build",
+    "start": "pnpm --filter @czc/api start",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

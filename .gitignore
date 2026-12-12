@@ -1,20 +1,25 @@
-# Dependencies & caches
-node_modules/
-.venv/
-__pycache__/
-*.pyc
-.cache/
-dist/
-build/
-
-# OS & editor files
+# OS & editor clutter
 .DS_Store
 Thumbs.db
+*.swp
+*.swo
 .vscode/
 .idea/
-*.swp
-*.log
 
-# Environment files
+# Logs & temp files
+*.log
+tmp/
+.cache/
+
+# Node & build artifacts
+node_modules/
+dist/
+coverage/
 .env
-.env.*
+.env.local
+
+# Local SQLite database files
+/data/
+*.db
+*.db-wal
+*.db-shm

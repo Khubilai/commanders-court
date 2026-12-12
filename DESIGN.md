@@ -71,4 +71,8 @@ Each turn the player has **2 Action Points (AP)** plus an active **Spell Event**
 - **Card Art**: Subtle `art_crop` banners (Commander Sheet, Spell Event header, Minion Modal) and compact avatars (Roster, Spellbook, Featuring chips, Review list) backed by procedural color-identity SVG illustrations so broken image icons never appear.
 - **Hover Previews**: Any card mention in prose or UI shows a floating preview of the original Scryfall card (`version=normal`) with instant repeat-hover caching.
 - **Mana Symbols**: Custom inline SVG mana pips for `W`, `U`, `B`, `R`, `G`, `C`, and generic numerals.
-- **Architecture**: Currently a zero-build standalone `index.html` using vanilla JavaScript and Tailwind v4 Browser CDN, with a planned refactor to modular ES files tracked in GitHub Issue `#6`.
+- **Architecture**: Full-stack TypeScript monorepo managed with `pnpm` workspaces and packaged as a single self-contained Docker server:
+  - `packages/engine` (`@czc/engine`): Pure, UI-agnostic TypeScript simulation engine (traits, ~295-card staple DB, decklist parser, opinion math, turn loop, signature & procedural spell events) with Vitest tests.
+  - `apps/api` (`@czc/api`): Node.js 22 + Hono + SQLite (`node:sqlite`) backend providing `/api/health`, SQLite-cached `/api/cards/collection` Scryfall proxy, `/api/campaigns` persistence, `/api/chronicles` sharing, and production static serving of the web app.
+  - `apps/web` (`@czc/web`): React 19 + TypeScript + Vite + Tailwind CSS v4 frontend (Phase 1 hosts the full court UI via `@czc/engine` inside the React shell, ready for incremental React component migration in Phase 2).
+
