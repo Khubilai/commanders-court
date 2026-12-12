@@ -55,3 +55,13 @@ docker compose up -d --build
 ```
 
 The server listens on port `3000` (configurable via `PORT`) and persists SQLite data in the `court_data` volume (`/data/commanders-court.db`).
+
+## Hosting on GitHub Pages (Static Web App)
+
+The repository includes `.github/workflows/deploy-pages.yml` to publish the client-side browser app automatically on every push to `main`:
+
+1. In your GitHub repository, open **Settings → Pages**.
+2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
+3. Push to `main` (or trigger **Deploy to GitHub Pages** manually in the **Actions** tab).
+
+Once deployed, open and bookmark `https://<your-username>.github.io/commanders-court/`. In static mode, the app automatically falls back to direct Scryfall API lookups without requiring a backend server.

@@ -35,15 +35,6 @@ import {
   type StatKey,
 } from '@commanders-court/engine';
 
-declare global {
-  interface Window {
-    __artOk?: (img: HTMLImageElement) => void;
-    __artFail?: (img: HTMLImageElement) => void;
-    __cardOk?: (img: HTMLImageElement) => void;
-    __cardFail?: (img: HTMLImageElement) => void;
-  }
-}
-
 interface CardLike {
   name: string;
   colors?: ManaColor[];
@@ -106,29 +97,87 @@ export function mountLegacyCourt(): () => void {
   let inspectedMinionId: string | null = null;
   let pendingParsedCards: ClassifiedCard[] = [];
 
-  let artOkCount = 0;
-  let artFailCount = 0;
+  let enrichmentGeneration = 0;
+  let isEnrichingDeck = false;
+  let apiAvailable: boolean | null =
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io') ? false : null;
   const loadedArtUrls = new Set<string>();
   const loadedCardUrls = new Set<string>();
 
-  window.__artOk = (img) => {
-    artOkCount++;
-    if (img?.src) loadedArtUrls.add(img.src);
-    img?.classList?.add('loaded');
-  };
-  window.__artFail = (img) => {
-    artFailCount++;
-    img?.remove?.();
-  };
-  window.__cardOk = (img) => {
-    artOkCount++;
-    if (img?.src) loadedCardUrls.add(img.src);
-    img?.classList?.add('loaded');
-  };
-  window.__cardFail = (img) => {
-    artFailCount++;
-    img?.remove?.();
-  };
+  async function detectApiAvailability(): Promise<boolean> {
+    if (apiAvailable !== null) return apiAvailable;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 1500);
+    try {
+      const resp = await fetch('/api/health', { cache: 'no-store', signal: ac.signal });
+      clearTimeout(timer);
+      const ct = resp.headers.get('content-type') || '';
+      if (resp.ok && ct.includes('application/json')) {
+        const data = (await resp.json()) as { status?: string };
+        apiAvailable = data?.status === 'ok';
+        return apiAvailable;
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+    apiAvailable = false;
+    return false;
+  }
+
+  function handleCardImageLoad(img: HTMLImageElement): void {
+    const src = img.getAttribute('src') || img.currentSrc || '';
+    if (img.classList.contains('art-img')) {
+      if (src) loadedArtUrls.add(src);
+      img.classList.add('loaded');
+    } else if (img.classList.contains('card-preview-img')) {
+      if (src) loadedCardUrls.add(src);
+      img.classList.add('loaded');
+    }
+  }
+
+  function handleCardImageError(img: HTMLImageElement): void {
+    if (!img.classList.contains('art-img') && !img.classList.contains('card-preview-img')) return;
+    const currentSrc = img.getAttribute('src') || '';
+    const fallback = img.dataset.fallbackSrc;
+    if (fallback && currentSrc !== fallback) {
+      delete img.dataset.fallbackSrc;
+      if (currentSrc.startsWith('/api/cards/image') && apiAvailable === null) {
+        apiAvailable = false;
+      }
+      img.src = fallback;
+      return;
+    }
+    img.remove();
+  }
+
+  function hydrateLoadedImages(scope: ParentNode = document): void {
+    const imgs = scope.querySelectorAll<HTMLImageElement>('img.art-img, img.card-preview-img');
+    for (const img of imgs) {
+      if (img.complete && img.naturalWidth > 0) {
+        handleCardImageLoad(img);
+      }
+    }
+  }
+
+  document.addEventListener(
+    'load',
+    (e) => {
+      if (e.target instanceof HTMLImageElement) {
+        handleCardImageLoad(e.target);
+      }
+    },
+    { capture: true, signal },
+  );
+
+  document.addEventListener(
+    'error',
+    (e) => {
+      if (e.target instanceof HTMLImageElement) {
+        handleCardImageError(e.target);
+      }
+    },
+    { capture: true, signal },
+  );
 
   /* =========================================================================
      MANA SYMBOLS, RICH TEXT, CARD ART & HOVER PREVIEW RENDERING
@@ -252,10 +301,29 @@ export function mountLegacyCourt(): () => void {
     return out;
   }
 
-  function getCardArtUrl(card: CardLike): string | null {
+  function getApiCardImageUrl(cardName: string, version: 'art_crop' | 'normal'): string {
+    return `/api/cards/image?name=${encodeURIComponent(cardName)}&version=${version}`;
+  }
+
+  function getDirectScryfallImageUrl(
+    cardName: string,
+    version: 'art_crop' | 'normal',
+    directUrl?: string | null,
+  ): string {
+    if (directUrl) return directUrl;
+    return `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cardName)}&format=image&version=${version}`;
+  }
+
+  function getCardArtSources(card: CardLike): { src: string; fallback: string | null } | null {
     if (!card?.name) return null;
-    if (card.artUrl) return card.artUrl;
-    return `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(card.name)}&format=image&version=art_crop`;
+    const direct = getDirectScryfallImageUrl(card.name, 'art_crop', card.artUrl);
+    if (apiAvailable !== false) {
+      return {
+        src: getApiCardImageUrl(card.name, 'art_crop'),
+        fallback: direct,
+      };
+    }
+    return { src: direct, fallback: null };
   }
 
   function findCardMetaByName(cardName: string): CardLike {
@@ -273,10 +341,16 @@ export function mountLegacyCourt(): () => void {
     return classifyCard(cardName);
   }
 
-  function getFullCardImageUrl(cardName: string): string {
+  function getFullCardImageSources(cardName: string): { src: string; fallback: string | null } {
     const meta = findCardMetaByName(cardName);
-    if (meta?.imageUrl) return meta.imageUrl;
-    return `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(cardName)}&format=image&version=normal`;
+    const direct = getDirectScryfallImageUrl(cardName, 'normal', meta?.imageUrl);
+    if (apiAvailable !== false) {
+      return {
+        src: getApiCardImageUrl(cardName, 'normal'),
+        fallback: direct,
+      };
+    }
+    return { src: direct, fallback: null };
   }
 
   function renderFallbackArtSVG(card: CardLike, mode: 'banner' | 'avatar' | 'event' = 'banner'): string {
@@ -313,15 +387,14 @@ export function mountLegacyCourt(): () => void {
   }
 
   function renderCardArtInner(card: CardLike, mode: 'banner' | 'avatar' | 'event' = 'banner'): string {
-    const url = getCardArtUrl(card);
-    const skipExternal = !url || (artOkCount === 0 && artFailCount >= 4);
-    const alreadyLoaded = !!(url && loadedArtUrls.has(url));
-    const imgHtml = skipExternal
-      ? ''
-      : `<img src="${esc(url)}" alt="${esc(card.name)} art" loading="lazy" decoding="async" referrerpolicy="no-referrer"
-          class="art-img${alreadyLoaded ? ' loaded' : ''}"
-          onload="window.__artOk && window.__artOk(this)"
-          onerror="window.__artFail && window.__artFail(this)" />`;
+    const sources = getCardArtSources(card);
+    const waitForBatch = isEnrichingDeck && !card.artUrl;
+    const alreadyLoaded = Boolean(sources?.src && loadedArtUrls.has(sources.src));
+    const fallbackAttr = sources?.fallback ? ` data-fallback-src="${esc(sources.fallback)}"` : '';
+    const imgHtml =
+      !sources || waitForBatch
+        ? ''
+        : `<img src="${esc(sources.src)}"${fallbackAttr} alt="${esc(card.name)} art" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="art-img${alreadyLoaded ? ' loaded' : ''}" />`;
     const scrimHtml =
       mode === 'banner'
         ? '<div class="art-scrim-card"></div>'
@@ -445,6 +518,7 @@ export function mountLegacyCourt(): () => void {
     renderCenterColumn();
     renderMinionRoster();
     if (inspectedMinionId) renderMinionModal(inspectedMinionId);
+    hydrateLoadedImages();
   }
 
   function renderHeaderAndRibbon(): void {
@@ -1121,16 +1195,12 @@ export function mountLegacyCourt(): () => void {
     if (activePreviewCardName !== cardName) {
       activePreviewCardName = cardName;
       const meta = findCardMetaByName(cardName);
-      const imgUrl = getFullCardImageUrl(cardName);
-      const skipExternal = !imgUrl || (artOkCount === 0 && artFailCount >= 4);
-      const alreadyLoaded = Boolean(imgUrl && loadedCardUrls.has(imgUrl));
-      const imgTag = skipExternal
-        ? ''
-        : `<img src="${esc(imgUrl)}" alt="${esc(cardName)}" decoding="async" referrerpolicy="no-referrer"
-            class="card-preview-img${alreadyLoaded ? ' loaded' : ''}"
-            onload="window.__cardOk && window.__cardOk(this)"
-            onerror="window.__cardFail && window.__cardFail(this)" />`;
+      const sources = getFullCardImageSources(cardName);
+      const alreadyLoaded = Boolean(sources.src && loadedCardUrls.has(sources.src));
+      const fallbackAttr = sources.fallback ? ` data-fallback-src="${esc(sources.fallback)}"` : '';
+      const imgTag = `<img src="${esc(sources.src)}"${fallbackAttr} alt="${esc(cardName)}" decoding="async" referrerpolicy="no-referrer" class="card-preview-img${alreadyLoaded ? ' loaded' : ''}" />`;
       cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}${imgTag}`;
+      hydrateLoadedImages(cardPreviewEl);
     }
     cardPreviewEl.classList.remove('hidden');
     positionPopover(cardPreviewEl, x, y, 18);
@@ -1144,13 +1214,86 @@ export function mountLegacyCourt(): () => void {
   /* =========================================================================
      SIMULATION WRAPPERS & DECK IMPORTER
      ========================================================================= */
+  async function enrichActiveDeckArt(targetState: GameState, gen: number): Promise<void> {
+    const cardsToEnrich: ClassifiedCard[] = [];
+    const pushIfMissing = (c: { name: string; cat?: ClassifiedCard['cat']; colors: ManaColor[]; types: string; artUrl?: string | null; imageUrl?: string | null; manaCost?: string | null }) => {
+      if (c.artUrl && c.imageUrl) return;
+      cardsToEnrich.push({
+        name: c.name,
+        cat: c.cat ?? 'creature',
+        colors: c.colors,
+        types: c.types,
+        cmdr: c.name === targetState.commander.name,
+        artUrl: c.artUrl ?? null,
+        imageUrl: c.imageUrl ?? null,
+        manaCost: c.manaCost ?? null,
+        stats: null,
+        traits: null,
+      });
+    };
+
+    pushIfMissing({ ...targetState.commander, cat: 'creature' });
+    for (const m of targetState.minions) pushIfMissing({ ...m, cat: 'creature' });
+    for (const s of targetState.spells) pushIfMissing(s);
+
+    if (cardsToEnrich.length === 0) {
+      isEnrichingDeck = false;
+      return;
+    }
+
+    isEnrichingDeck = true;
+    const hasApi = await detectApiAvailability();
+    if (signal.aborted || gen !== enrichmentGeneration || state !== targetState) return;
+
+    try {
+      const res = await tryEnrichWithScryfall(cardsToEnrich, {
+        apiEndpoint: hasApi ? '/api/cards/collection' : undefined,
+        timeoutMs: 6000,
+      });
+      if (signal.aborted || gen !== enrichmentGeneration || state !== targetState) return;
+
+      if (res.enrichedCount > 0) {
+        const byName = new Map<string, ClassifiedCard>();
+        for (const c of res.cards) {
+          byName.set(c.name.toLowerCase(), c);
+        }
+        const applyCardArt = (card: { name: string; artUrl: string | null; imageUrl?: string | null; manaCost?: string | null }) => {
+          const hit = byName.get(card.name.toLowerCase());
+          if (!hit) return;
+          if (hit.artUrl) card.artUrl = hit.artUrl;
+          if (hit.imageUrl) card.imageUrl = hit.imageUrl;
+          if (hit.manaCost && !card.manaCost) card.manaCost = hit.manaCost;
+        };
+
+        applyCardArt(targetState.commander);
+        for (const m of targetState.minions) applyCardArt(m);
+        for (const s of targetState.spells) applyCardArt(s);
+        if (targetState.currentEvent?.spell) applyCardArt(targetState.currentEvent.spell);
+      }
+    } finally {
+      if (!signal.aborted && gen === enrichmentGeneration && state === targetState) {
+        isEnrichingDeck = false;
+        renderAll();
+      }
+    }
+  }
+
   function startNewSimulation(nextState: GameState): void {
     state = nextState;
     activeTab = 'event';
     inspectedMinionId = null;
+    const gen = ++enrichmentGeneration;
+    const needsArt =
+      !nextState.commander.artUrl ||
+      nextState.minions.some((m) => !m.artUrl) ||
+      nextState.spells.some((s) => !s.artUrl);
+    isEnrichingDeck = needsArt;
     byId('milestone-banner')?.classList.add('hidden');
     byId('interaction-feedback')?.classList.add('hidden');
     renderAll();
+    if (needsArt) {
+      void enrichActiveDeckArt(nextState, gen);
+    }
   }
 
   function loadPreset(presetKey: string): void {
@@ -1238,6 +1381,7 @@ export function mountLegacyCourt(): () => void {
         </div>`;
         })
         .join('') || `<div class="text-xs text-[var(--muted-foreground)] p-3 text-center">No cards in this category.</div>`;
+    hydrateLoadedImages(listEl);
   }
 
   async function handleParseDeck(): Promise<void> {
@@ -1262,11 +1406,14 @@ export function mountLegacyCourt(): () => void {
 
     const useScryfall = byId<HTMLInputElement>('chk-scryfall')?.checked ?? true;
     if (useScryfall) {
+      const hasApi = await detectApiAvailability();
       if (statusEl) {
-        statusEl.textContent = `Parsed ${parsed.length} unique non-basic cards. Enriching via server cache & Scryfall...`;
+        statusEl.textContent = `Parsed ${parsed.length} unique non-basic cards. Enriching via ${hasApi ? 'server cache & Scryfall' : 'Scryfall'}...`;
         statusEl.classList.remove('hidden');
       }
-      const res = await tryEnrichWithScryfall(parsed, { apiEndpoint: '/api/cards/collection' });
+      const res = await tryEnrichWithScryfall(parsed, {
+        apiEndpoint: hasApi ? '/api/cards/collection' : undefined,
+      });
       parsed = res.cards;
       if (statusEl) {
         statusEl.textContent =

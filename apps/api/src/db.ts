@@ -25,7 +25,15 @@ export interface SharedChronicle {
   createdAt: string;
 }
 
+export type CardImageVersion = 'art_crop' | 'normal';
+
+export interface CachedCardImage {
+  contentType: string;
+  data: Uint8Array;
+}
+
 const CARD_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const IMAGE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export class CourtDatabase {
   private readonly db: DatabaseSync;
@@ -45,6 +53,13 @@ export class CourtDatabase {
       CREATE TABLE IF NOT EXISTS card_cache (
         name_key TEXT PRIMARY KEY,
         card_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS image_cache (
+        cache_key TEXT PRIMARY KEY,
+        content_type TEXT NOT NULL,
+        data BLOB NOT NULL,
         updated_at INTEGER NOT NULL
       );
 
@@ -107,6 +122,36 @@ export class CourtDatabase {
         stmt.run(frontKey, serialized, now);
       }
     }
+  }
+
+  getCachedImage(name: string, version: CardImageVersion): CachedCardImage | null {
+    const clean = name.trim().toLowerCase();
+    if (!clean) return null;
+    const key = `${version}:${clean}`;
+    const cutoff = Date.now() - IMAGE_CACHE_TTL_MS;
+    const row = this.db
+      .prepare('SELECT content_type, data, updated_at FROM image_cache WHERE cache_key = ?')
+      .get(key) as { content_type: string; data: Uint8Array; updated_at: number } | undefined;
+    if (!row || row.updated_at < cutoff) return null;
+    const bytes = row.data instanceof Uint8Array ? row.data : new Uint8Array(row.data);
+    if (bytes.byteLength === 0) return null;
+    return { contentType: row.content_type, data: bytes };
+  }
+
+  upsertCachedImage(name: string, version: CardImageVersion, contentType: string, data: Uint8Array): void {
+    const clean = name.trim().toLowerCase();
+    if (!clean || data.byteLength === 0) return;
+    const key = `${version}:${clean}`;
+    this.db
+      .prepare(
+        `INSERT INTO image_cache (cache_key, content_type, data, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(cache_key) DO UPDATE SET
+           content_type = excluded.content_type,
+           data = excluded.data,
+           updated_at = excluded.updated_at`,
+      )
+      .run(key, contentType, data, Date.now());
   }
 
   listCampaigns(limit = 30): SavedCampaignSummary[] {
