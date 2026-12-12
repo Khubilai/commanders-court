@@ -1,12 +1,11 @@
 import { CARD_DB } from './data/cards.js';
 import { PERM_TRAIT_POOL, TRAITS } from './data/traits.js';
-import { capitalize, clamp, hashStr, seededPick } from './utils.js';
+import { capitalize, hashStr, seededPick } from './utils.js';
 import type {
   CardCategory,
   ClassifiedCard,
   ManaColor,
   ScryfallCardData,
-  StatKey,
   Stats,
 } from './types.js';
 
@@ -92,6 +91,17 @@ export function areOppositeTraits(a?: string, b?: string): boolean {
   return pairs.some(([x, y]) => (a === x && b === y) || (a === y && b === x));
 }
 
+export function parsePTValue(raw?: string | null): number | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^-?\d+$/.test(trimmed)) return parseInt(trimmed, 10);
+  const numMatch = trimmed.match(/-?\d+/);
+  if (numMatch) return Math.max(0, parseInt(numMatch[0], 10));
+  if (/[*xX]/.test(trimmed)) return 0;
+  return null;
+}
+
 export function buildProceduralStatsAndTraits(
   name: string,
   typeLine: string,
@@ -101,28 +111,36 @@ export function buildProceduralStatsAndTraits(
   oracle = '',
   seedTraits: string[] = [],
 ): { stats: Stats; traits: string[] } {
+  void colors;
   const seed = hashStr(name.toLowerCase());
-  const pNum = parseInt(power ?? '', 10);
-  const _tNum = parseInt(toughness ?? '', 10);
-  void _tNum;
+  const pNum = parsePTValue(power);
+  const tNum = parsePTValue(toughness);
+  const tl = (typeLine || '').toLowerCase();
+  const ox = (oracle || '').toLowerCase();
+
+  let fallbackPower = 2 + (seed % 3); // 2..4
+  let fallbackToughness = 2 + ((seed >>> 3) % 3); // 2..4
+  if (/\b(dragon|eldrazi|hydra|giant|wurm|leviathan|kraken|behemoth|dinosaur|avatar|titan|colossus)\b/i.test(tl)) {
+    fallbackPower = 5 + (seed % 3); // 5..7
+    fallbackToughness = 5 + ((seed >>> 3) % 3);
+  } else if (/\b(squirrel|rat|bird|faerie|thopter|servo|insect|goblin|elf)\b/i.test(tl)) {
+    fallbackPower = 1 + (seed % 2); // 1..2
+    fallbackToughness = 1 + ((seed >>> 3) % 2);
+  } else if (tl.includes('legendary')) {
+    fallbackPower = 3 + (seed % 3); // 3..5
+    fallbackToughness = 3 + ((seed >>> 3) % 3);
+  }
+
   const stats: Stats = {
-    might: Number.isFinite(pNum) ? clamp(Math.round(pNum * 1.1) + 1, 1, 8) : 2 + (seed % 5),
-    cunning: 2 + ((seed >>> 3) % 5) + (colors.includes('U') || colors.includes('B') ? 1 : 0),
-    charisma: 2 + ((seed >>> 6) % 5) + (colors.includes('W') || typeLine.includes('Legendary') ? 1 : 0),
-    arcana: 2 + ((seed >>> 9) % 5) + (colors.includes('U') ? 2 : 0),
-    greed: 2 + ((seed >>> 12) % 5) + (colors.includes('G') || colors.includes('B') ? 1 : 0),
+    power: pNum !== null ? Math.max(0, pNum) : fallbackPower,
+    toughness: tNum !== null ? Math.max(0, tNum) : fallbackToughness,
   };
-  (Object.keys(stats) as StatKey[]).forEach((k) => {
-    stats[k] = clamp(stats[k], 1, 8);
-  });
 
   const traits: string[] = [];
   const addTrait = (t?: string) => {
     if (t && TRAITS[t] && !traits.includes(t)) traits.push(t);
   };
 
-  const tl = (typeLine || '').toLowerCase();
-  const ox = (oracle || '').toLowerCase();
   for (const [rx, , , tr] of CREATURE_KEYWORDS) {
     if (rx.test(tl)) {
       addTrait(tr[0]);
@@ -135,8 +153,8 @@ export function buildProceduralStatsAndTraits(
 
   if (ox.includes('treasure') || ox.includes('add {')) addTrait('greedy');
   if (ox.includes('sacrifice')) addTrait('sadistic');
-  if (ox.includes('flying') && Number.isFinite(pNum) && pNum <= 1) addTrait('feeble');
-  if (Number.isFinite(pNum) && pNum >= 6) addTrait('colossal');
+  if (ox.includes('flying') && pNum !== null && pNum <= 1) addTrait('feeble');
+  if (pNum !== null && pNum >= 6) addTrait('colossal');
   if (ox.includes('graveyard')) addTrait('undying');
   if (ox.includes('token')) addTrait('hive_minded');
 
@@ -195,15 +213,23 @@ export function classifyCard(
       null;
     const manaCost =
       scryfallData.mana_cost || scryfallData.card_faces?.[0]?.mana_cost || null;
+    const rawPower = scryfallData.power ?? scryfallData.card_faces?.[0]?.power ?? null;
+    const rawToughness = scryfallData.toughness ?? scryfallData.card_faces?.[0]?.toughness ?? null;
+    const parsedPower = parsePTValue(rawPower);
+    const parsedToughness = parsePTValue(rawToughness);
     const base = CARD_DB[key];
     const generated = buildProceduralStatsAndTraits(
       cleanName,
       fullTl,
       colors,
-      scryfallData.power ?? null,
-      scryfallData.toughness ?? null,
-      scryfallData.oracle_text || '',
+      rawPower,
+      rawToughness,
+      scryfallData.oracle_text || scryfallData.card_faces?.[0]?.oracle_text || '',
     );
+    const scryfallStats: Stats | null =
+      parsedPower !== null && parsedToughness !== null
+        ? { power: Math.max(0, parsedPower), toughness: Math.max(0, parsedToughness) }
+        : null;
     return {
       name: scryfallData.name || cleanName,
       cat,
@@ -213,7 +239,9 @@ export function classifyCard(
       artUrl,
       imageUrl,
       manaCost,
-      stats: cat === 'creature' ? (base?.stats ? { ...base.stats } : generated.stats) : null,
+      stats: cat === 'creature' ? (scryfallStats ?? (base?.stats ? { ...base.stats } : generated.stats)) : null,
+      printedPower: cat === 'creature' ? (rawPower ?? base?.printedPower ?? null) : null,
+      printedToughness: cat === 'creature' ? (rawToughness ?? base?.printedToughness ?? null) : null,
       traits: cat === 'creature' ? (base?.traits ? [...base.traits] : generated.traits) : null,
     };
   }
@@ -231,6 +259,8 @@ export function classifyCard(
       imageUrl: null,
       manaCost: entry.manaCost || null,
       stats: entry.cat === 'creature' && entry.stats ? { ...entry.stats } : null,
+      printedPower: entry.cat === 'creature' ? (entry.printedPower ?? null) : null,
+      printedToughness: entry.cat === 'creature' ? (entry.printedToughness ?? null) : null,
       traits: entry.cat === 'creature' && entry.traits ? [...entry.traits] : null,
     };
   }

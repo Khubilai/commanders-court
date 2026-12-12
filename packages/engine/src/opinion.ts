@@ -10,17 +10,38 @@ import type {
 } from './types.js';
 
 export function getEffectiveStats(entity: Entity): EffectiveStats {
+  let baseOverride: Partial<Record<'power' | 'toughness', number>> | null = null;
+  let overrideLabel: string | null = null;
+  for (const temp of entity.tempTraits) {
+    const t = TRAITS[temp.id];
+    if (t?.baseOverride) {
+      baseOverride = t.baseOverride;
+      overrideLabel = `${t.name} (${temp.turns}t)`;
+    }
+  }
+
   const out = {} as EffectiveStats;
   for (const s of STAT_DEFS) {
-    const base = entity.baseStats[s.key] || 3;
+    const printed = entity.baseStats[s.key] ?? 2;
+    const overriddenVal = baseOverride?.[s.key];
+    const overridden = overriddenVal !== undefined;
+    const base = overridden ? overriddenVal : printed;
+    const printedText =
+      s.key === 'power' ? (entity.printedPower ?? null) : (entity.printedToughness ?? null);
+
     let mod = 0;
-    const sources = [{ label: 'Base', delta: base }];
+    const sources: EffectiveStats[typeof s.key]['sources'] = [
+      { label: 'Printed', delta: printed, kind: 'base' },
+    ];
+    if (overridden && overrideLabel) {
+      sources.push({ label: `${overrideLabel} (Base P/T)`, delta: overriddenVal, kind: 'override' });
+    }
     for (const tid of entity.permTraits) {
       const t = TRAITS[tid];
       const delta = t?.stats?.[s.key];
       if (delta) {
         mod += delta;
-        sources.push({ label: t.name, delta });
+        sources.push({ label: t.name, delta, kind: 'mod' });
       }
     }
     for (const temp of entity.tempTraits) {
@@ -28,10 +49,18 @@ export function getEffectiveStats(entity: Entity): EffectiveStats {
       const delta = t?.stats?.[s.key];
       if (delta) {
         mod += delta;
-        sources.push({ label: `${t.name} (${temp.turns}t)`, delta });
+        sources.push({ label: `${t.name} (${temp.turns}t)`, delta, kind: 'mod' });
       }
     }
-    out[s.key] = { base, mod, total: clamp(base + mod, 0, 15), sources };
+    out[s.key] = {
+      printed,
+      base,
+      mod,
+      total: Math.max(0, base + mod),
+      overridden,
+      printedText,
+      sources,
+    };
   }
   return out;
 }

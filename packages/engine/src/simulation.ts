@@ -25,9 +25,9 @@ export function createEntityFromCard(card: ClassifiedCard, idx: number): Entity 
     artUrl: card.artUrl || null,
     imageUrl: card.imageUrl || null,
     manaCost: card.manaCost || null,
-    baseStats: card.stats
-      ? { ...card.stats }
-      : { might: 3, cunning: 3, charisma: 3, arcana: 3, greed: 3 },
+    baseStats: card.stats ? { ...card.stats } : { power: 2, toughness: 2 },
+    printedPower: card.printedPower ?? null,
+    printedToughness: card.printedToughness ?? null,
     permTraits: card.traits ? [...card.traits] : ['humble', 'loyal'],
     tempTraits: [],
     memories: [],
@@ -366,7 +366,12 @@ export function performMinionAction(
 
   const cStats = getEffectiveStats(state.commander);
   const mStats = getEffectiveStats(m);
+  const cHas = (t: string) =>
+    state.commander.permTraits.includes(t) ||
+    state.commander.tempTraits.some((x) => x.id === t);
   const mHas = (t: string) => m.permTraits.includes(t);
+  const cmdrPT = `${cStats.power.total}/${cStats.toughness.total}`;
+  const minionPT = `${mStats.power.total}/${mStats.toughness.total}`;
   state.ap--;
   m.interactedThisTurn = true;
 
@@ -374,12 +379,15 @@ export function performMinionAction(
   let tone: ActionResult['tone'] = 'neutral';
 
   if (actionType === 'banter') {
-    const roll = cStats.charisma.total + Math.floor(Math.random() * 5);
-    if (mHas('stoic') && roll < 8) {
+    const socialBonus =
+      (cHas('dramatic') || cHas('generous') || cHas('honest') || cHas('inspiring_aura') ? 2 : 0) -
+      (cHas('arrogant') || cHas('rhystic_cursed') ? 2 : 0);
+    const roll = cStats.toughness.total + socialBonus + Math.floor(Math.random() * 5);
+    if (mHas('stoic') && roll < 7) {
       addMemory(m, 'Annoying small talk', -10, 4);
       msg = `You crack your best mana-curve joke to ${m.name}. Because they are Stoic, they stare silently for ten seconds and say "Pass priority." (-10 Opinion)`;
       tone = 'warn';
-    } else if (roll >= 6 || mHas('dramatic') || mHas('generous') || mHas('humble')) {
+    } else if (roll >= 5 || mHas('dramatic') || mHas('generous') || mHas('humble')) {
       const gain = mHas('dramatic') || mHas('humble') ? 20 : 15;
       addMemory(m, 'Great banter with Commander', gain, 5);
       state.stress = clamp(state.stress - 6, 0, 100);
@@ -398,7 +406,13 @@ export function performMinionAction(
         mHas('honest') ? 'Honest' : 'Pious'
       }, they loudly denounce you in front of the entire deck! (-20 Opinion, +8 Stress)`;
       tone = 'bad';
-    } else if (mHas('greedy') || mHas('scheming') || cStats.greed.total >= 5) {
+    } else if (
+      mHas('greedy') ||
+      mHas('scheming') ||
+      cHas('greedy') ||
+      cHas('drunk_on_treasure') ||
+      cStats.power.total + cStats.toughness.total >= 8
+    ) {
       const gain = mHas('greedy') ? 26 : 18;
       addMemory(m, 'Generous Treasure "bonus"', gain, 5);
       addTempTrait(m, 'drunk_on_treasure', 3);
@@ -420,23 +434,27 @@ export function performMinionAction(
     } else if (mHas('bloodthirsty') || mHas('reckless') || mHas('feral')) {
       addMemory(m, 'Awesome courtyard brawl!', 24, 5);
       state.authority = clamp(state.authority + 5, 0, 100);
-      msg = `${m.name} WHOOPS with joy and tackles you into a shrubbery! Both of you come out bruised and beaming. (+24 Opinion, +5 Authority)`;
+      msg = `${m.name} (${minionPT}) WHOOPS with joy and tackles your ${cmdrPT} frame into a shrubbery! Both of you come out bruised and beaming. (+24 Opinion, +5 Authority)`;
       tone = 'good';
-    } else if (cStats.might.total >= mStats.might.total) {
-      addMemory(m, 'Impressive display of Might', 12, 4);
+    } else if (
+      cStats.power.total >= mStats.toughness.total ||
+      cStats.power.total + cStats.toughness.total >= mStats.power.total + mStats.toughness.total
+    ) {
+      addMemory(m, 'Impressive display of Power/Toughness', 12, 4);
       state.authority = clamp(state.authority + 4, 0, 100);
-      msg = `You out-flex ${m.name} in the training yard. They nod respectfully at your power/toughness. (+12 Opinion, +4 Authority)`;
+      msg = `You out-flex ${m.name} (${minionPT}) in the training yard. They nod respectfully at your ${cmdrPT} stats. (+12 Opinion, +4 Authority)`;
       tone = 'good';
     } else {
       addMemory(m, 'Beaten by me in a spar', -6, 3);
       addTempTrait(state.commander, 'summoning_sick', 2);
-      msg = `Oops—${m.name} has way higher Might than you and casually suplexes you into a haystack. You feel Summoning Sick.`;
+      msg = `Oops—${m.name} (${minionPT}) easily overpowers your ${cmdrPT} stats and casually suplexes you into a haystack. You feel Summoning Sick.`;
       tone = 'warn';
     }
   } else if (actionType === 'scheme') {
-    const roll = cStats.cunning.total + Math.floor(Math.random() * 5);
+    const intrigueBonus = cHas('scheming') || cHas('cautious') || cHas('ambitious') ? 3 : 0;
+    const roll = cStats.toughness.total + intrigueBonus + Math.floor(Math.random() * 5);
     const plotIdx = state.plots.findIndex((p) => p.leaderId === m.id);
-    if (plotIdx !== -1 && roll >= 6) {
+    if (plotIdx !== -1 && roll >= 5) {
       const plot = state.plots.splice(plotIdx, 1)[0];
       addMemory(m, 'Out-schemed my plot (respect)', 10, 4);
       state.authority = clamp(state.authority + 8, 0, 100);
@@ -446,7 +464,7 @@ export function performMinionAction(
       addMemory(m, 'Shady gossip attempt', -16, 4);
       msg = `You lean in to whisper rumors about the other creatures, and ${m.name} immediately crosses their arms. "We don't gossip in this deck!" (-16 Opinion)`;
       tone = 'bad';
-    } else if (roll >= 6 || mHas('scheming')) {
+    } else if (roll >= 5 || mHas('scheming')) {
       addMemory(m, 'Juicy late-night gossip', 18, 5);
       state.authority = clamp(state.authority + 3, 0, 100);
       msg = `You and ${m.name} spend an hour roasting the rest of the 99 over midnight tea. Truly bonding! (+18 Opinion)`;
@@ -549,8 +567,11 @@ export function moveMinionToSpellbook(state: GameState, minionId: string): boole
 export function rallyThe99(state: GameState): ActionResult | null {
   if (state.ap <= 0) return null;
   state.ap--;
-  const cha = getEffectiveStats(state.commander).charisma.total;
-  const bonus = cha >= 6 ? 10 : 6;
+  const cStats = getEffectiveStats(state.commander);
+  const inspiringCommander =
+    cStats.power.total + cStats.toughness.total >= 8 ||
+    state.commander.permTraits.some((t) => ['generous', 'loyal', 'dramatic'].includes(t));
+  const bonus = inspiringCommander ? 10 : 6;
   state.minions
     .filter((m) => !m.sideboarded)
     .forEach((m) => addMemory(m, 'Rousing Command Zone speech', bonus, 3));

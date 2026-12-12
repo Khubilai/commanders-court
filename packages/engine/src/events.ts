@@ -55,7 +55,7 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
       choices: [
         {
           label: `Confiscate the Sol Ring for yourself ("Commander Tax exempt!")`,
-          sub: 'You become Drunk on Treasure (+Greed), but both minions resent your power trip.',
+          sub: 'You become Drunk on Treasure (+1/+0), but both minions resent your power trip.',
           tags: ['greedy', 'ambitious'],
           stressDelta: stressDeltaFor(['greedy', 'ambitious']),
           run: () => {
@@ -89,10 +89,14 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
             return `Nobody loves the clipboard, yet nobody can argue with the laminated rotation calendar. Crisis averted.`;
           }
         },
-        ...(hasTrait('chaotic') || cStats.cunning.total >= 6 ? [{
-          special: hasTrait('chaotic') ? 'Chaotic Trait' : 'High Cunning',
+        ...(hasTrait('chaotic') || hasTrait('scheming') || cStats.power.total <= 2 ? [{
+          special: hasTrait('chaotic')
+            ? 'Chaotic Trait'
+            : hasTrait('scheming')
+              ? 'Scheming Trait'
+              : `Sneaky ${cStats.power.total}/${cStats.toughness.total}`,
           label: `Swap it with a painted curtain ring and pocket the real Sol Ring`,
-          sub: 'Peak court intrigue! Gain Inspiring Aura, +8 Authority, and nobody notices (mostly).',
+          sub: 'Peak court intrigue! Gain Hexproof Ego (+0/+2), +8 Authority, and nobody notices (mostly).',
           tags: ['scheming', 'chaotic'],
           stressDelta: stressDeltaFor(['scheming', 'chaotic']),
           run: () => {
@@ -117,7 +121,7 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
       choices: [
         {
           label: `Enforce the tax ruthlessly on every single minion`,
-          sub: `You gain Asking "Pay the {1}?" (-18 General Opinion), +10 Authority, huge Greed energy.`,
+          sub: `You gain Asking "Pay the {1}?" (-18 General Opinion), +10 Authority, pure tax energy.`,
           tags: ['greedy', 'cruel'],
           stressDelta: stressDeltaFor(['greedy', 'cruel']),
           run: () => {
@@ -162,7 +166,7 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
       choices: [
         {
           label: `Put ${tName} in the contraption ("It builds character!")`,
-          sub: `${tName} gets Skullclamped (-3 Might, -22 Opinion) & -24 memory, but you gain Main Character Aura!`,
+          sub: `${tName} gets Skullclamped (+1/-1, -22 Opinion) & -24 memory, but you gain Main Character Aura!`,
           tags: ['cruel', 'greedy'],
           stressDelta: stressDeltaFor(['cruel', 'greedy']),
           run: () => {
@@ -452,12 +456,13 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
         },
         {
           label: `Haggle the demon into taking your junk commons instead`,
-          sub: `Greed / Cunning test! Success = Drunk on Treasure & +8 Authority; Failure = Mana-Screwed.`,
+          sub: `Power / Toughness bluff! Success = Drunk on Treasure & +8 Authority; Failure = Mana-Screwed.`,
           tags: ['greedy', 'bold'],
           stressDelta: stressDeltaFor(['greedy', 'bold']),
           run: () => {
-            const roll = Math.max(cStats.greed.total, cStats.cunning.total) + Math.floor(Math.random() * 5);
-            if (roll >= 8) {
+            const traitBonus = hasTrait('greedy') || hasTrait('scheming') ? 2 : 0;
+            const roll = Math.max(cStats.power.total, cStats.toughness.total) + traitBonus + Math.floor(Math.random() * 5);
+            if (roll >= 7) {
               addTempTrait(cmdr, 'drunk_on_treasure', 3);
               state.authority = clamp(state.authority + 8, 0, 100);
               return `You somehow convince an ancient pit lord that three bent foil commons are "vintage collectibles." Legend!`;
@@ -546,7 +551,7 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
         },
         {
           label: `Tap ${spell.name} for mana and ignore the HOA entirely`,
-          sub: `You get Mana-Flooded (3t, +3 Greed), Authority -4, zero effort spent.`,
+          sub: `You get Mana-Flooded (3t, +0/+1), Authority -4, zero effort spent.`,
           tags: ['greedy', 'bold'],
           stressDelta: stressDeltaFor(['greedy']) - 6,
           run: () => {
@@ -568,12 +573,12 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
       choices: [
         {
           label: `Seize priority and resolve ${spell.name} with flair`,
-          sub: `Arcana/Charisma test. Impress the court (+Authority & Aura) or fizzle spectacularly!`,
+          sub: `Power / Toughness test. Impress the court (+Authority & Aura) or fizzle spectacularly!`,
           tags: ['bold', 'chaotic'],
           stressDelta: stressDeltaFor(['bold', 'chaotic']),
           run: () => {
-            const score = Math.max(cStats.arcana.total, cStats.charisma.total) + Math.floor(Math.random() * 5);
-            if (score >= 7) {
+            const score = Math.max(cStats.power.total, cStats.toughness.total) + Math.floor(Math.random() * 5);
+            if (score >= 6) {
               addTempTrait(cmdr, 'inspiring_aura', 3);
               state.authority = clamp(state.authority + 7, 0, 100);
               if (m1) addMemory(m1, `Handled ${spell.name} like a pro`, 14, 4);
@@ -655,7 +660,7 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
       choices: [
         {
           label: `Let ${m2Name} whack ${spell.name} with a rock (percussive maintenance)`,
-          sub: `Might/Chaos gamble! Either boosts Authority +9 or causes chaos for ${m2Name}.`,
+          sub: `Power/Chaos gamble! Either boosts Authority +9 or causes chaos for ${m2Name}.`,
           tags: ['chaotic', 'bold'],
           stressDelta: stressDeltaFor(['chaotic', 'bold']),
           run: () => {
@@ -790,18 +795,18 @@ export function buildSpellEvent(state: GameState, spell: SpellCard): SpellEvent 
         return `You set up a velvet rope and charge two Treasure tokens for front-row seats. Capitalism wins again.`;
       }
     });
-  } else if (cStats.might.total >= 7 && built.choices.length < 4) {
+  } else if (cStats.power.total >= 5 && built.choices.length < 4) {
     built.choices.push({
-      special: `Might ${cStats.might.total}`,
-      label: `Flex intimidatingly until ${spell.name} resolves in your favor`,
-      sub: 'Pure brute force! +9 Authority, Bloodthirsty/Reckless minions cheer.',
+      special: `Power ${cStats.power.total}`,
+      label: `Flex your ${cStats.power.total}/${cStats.toughness.total} frame until ${spell.name} resolves in your favor`,
+      sub: 'Pure combat clout! +9 Authority, Bloodthirsty/Reckless minions cheer.',
       tags: ['bold'],
       stressDelta: stressDeltaFor(['bold']),
       run: () => {
         state.authority = clamp(state.authority + 9, 0, 100);
         state.minions.filter(m => !m.sideboarded && (m.permTraits.includes('bloodthirsty') || m.permTraits.includes('reckless')))
           .forEach(m => addMemory(m, 'Solved a spell by flexing!', 12, 4));
-        return `The stack trembles under the sheer weight of your biceps and quietly resolves exactly the way you wanted.`;
+        return `The stack trembles under the sheer weight of your ${cStats.power.total}/${cStats.toughness.total} stat line and quietly resolves exactly the way you wanted.`;
       }
     });
   }

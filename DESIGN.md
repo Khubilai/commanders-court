@@ -20,13 +20,10 @@ Players can play 4 preloaded decks or upload/paste any Commander decklist (Moxfi
 
 ---
 
-## 3. Core Statistics, Authority & Stress
-Every Commander and Creature has **5 Core Statistics** (base values modified live by permanent and temporary traits):
-- **Might** — Combat prowess, courtyard sparring, and intimidation
-- **Cunning** — Intrigue, gossip, schemes, and counter-plotting
-- **Charisma** — Table politics, banter, and rallying the 99
-- **Arcana** — Spellcraft, rules mastery, and weird stack interactions
-- **Greed** — Mana ramp, Treasure hoarding, and squeezing value
+## 3. Power & Toughness, Authority & Stress
+Every Commander and Creature uses its authentic Magic: The Gathering **Power and Toughness (`P/T`)** as its core stats (printed values from Scryfall / built-in staple DB, modified live by permanent and temporary traits):
+- **Power (`PWR`)** — Combat damage, courtyard brawling clout, and intimidation across the table
+- **Toughness (`TGH`)** — Resilience, surviving boardwipes, and shrugging off court drama
 
 The Commander also tracks two vital gauges:
 - **Authority (`0–100`)**: Grip on the Command Zone. At `0`, the 99 stage a mutiny.
@@ -35,12 +32,12 @@ The Commander also tracks two vital gauges:
 ---
 
 ## 4. Trait System (Permanent & Temporary)
-- **Permanent Traits** (24+): Lifelong personality and physical traits (e.g., *Feeble* `-3 Might / +2 Arcana`, *Greedy*, *Generous*, *Reckless*, *Cautious*, *Perfectionist*, *Chaotic*, *Ambitious*, *Loyal*, *Swarm-Bonded*). Each defines:
-  - Stat modifiers
+- **Permanent Traits** (24+): Lifelong personality and physical traits (e.g., *Feeble* `-1/-1`, *Colossal* `+2/+2`, *Reckless* `+1/-1`, *Cautious* `-1/+2`, *Greedy*, *Generous*, *Perfectionist* `+1/+1`, *Chaotic* `+1/+0`, *Ambitious* `+1/+0`, *Loyal* `+0/+1`, *Swarm-Bonded* `+1/+1`). Each defines:
+  - Optional MTG-style Power/Toughness modifiers (or base P/T overrides)
   - Same-trait opinion bonus/penalty (e.g., two *Chaotic* cards love each other; two *Ambitious* cards compete for the Command Zone)
   - Cross-trait likes and clashes
   - General opinion modifier & Stress alignment tags
-- **Temporary Traits** (18+): Conditions with turn countdowns that come and go from events, actions, and stress breaks (e.g., *Summoning Sick*, *Tapped Out*, *Asking "Pay the {1}?"*, *Greaves Zoomies*, *Skullclamped*, *3/3 Elk*, *Drunk on Treasure*, *Unbothered & Vibing*).
+- **Temporary Traits** (18+): Conditions with turn countdowns that come and go from events, actions, and stress breaks (e.g., *Summoning Sick* `-1/+0`, *Tapped Out* `-2/-1`, *Asking "Pay the {1}?"*, *Greaves Zoomies* `+2/+0`, *Skullclamped* `+1/-1`, *3/3 Elk* setting base P/T to `3/3`, *Drunk on Treasure* `+1/+0`, *Unbothered & Vibing* `+0/+1`).
 
 ---
 
@@ -61,8 +58,8 @@ Minions also hold **trait-driven opinions of each other**, powering autonomous b
 
 ## 6. Turn Loop & Living World
 Each turn the player has **2 Action Points (AP)** plus an active **Spell Event**:
-- **Resolve the Spell Event**: Signature events for iconic Commander staples + procedural archetype events for any spell in Magic, featuring trait- and stat-unlocked bonus choices.
-- **Interact Directly**: `Banter` (Charisma), `Bribe` (Greed), `Spar` (Might), `Gossip` (Cunning), assign Court Offices, bench hostile minions to the Sideboard, or use Commander self-actions (*Rally the 99*, *De-Stress*).
+- **Resolve the Spell Event**: Signature events for iconic Commander staples + procedural archetype events for any spell in Magic, featuring trait- and P/T-unlocked bonus choices.
+- **Interact Directly**: `Banter` (Social), `Bribe` (Treasure), `Spar` (P/T Brawl), `Gossip` (Intrigue), assign Court Offices, bench hostile minions to the Sideboard, or use Commander self-actions (*Rally the 99*, *De-Stress*).
 - **Advance Turn Tick**: Temporary traits and memories decay, Court Offices trigger passive effects, minions autonomously bond or feud, devoted minions bring gifts, and hostile minions (`<= -35` opinion) hatch and advance mutiny plots.
 
 ---

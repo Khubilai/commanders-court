@@ -28,11 +28,14 @@ import {
   type ChronicleTone,
   type ClassifiedCard,
   type CourtRole,
+  type EffectiveStat,
+  type Entity,
   type GameState,
   type ManaColor,
   type MilestoneInfo,
   type MinionActionType,
   type StatKey,
+  type Stats,
 } from '@commanders-court/engine';
 
 interface CardLike {
@@ -43,6 +46,10 @@ interface CardLike {
   artUrl?: string | null;
   imageUrl?: string | null;
   manaCost?: string | null;
+  stats?: Stats | null;
+  baseStats?: Stats;
+  printedPower?: string | null;
+  printedToughness?: string | null;
   permTraits?: string[];
   traits?: string[] | null;
 }
@@ -475,6 +482,10 @@ export function mountLegacyCourt(): () => void {
       .map((tid) => TRAITS[tid]?.name)
       .filter(Boolean)
       .join(' · ');
+    const ptObj = meta.baseStats || meta.stats;
+    const ptText = ptObj
+      ? `${meta.printedPower ?? ptObj.power}/${meta.printedToughness ?? ptObj.toughness}`
+      : '';
     return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:9px;background:linear-gradient(155deg, ${pal[1]} 0%, #15161a 100%);color:#f3f4f6;font-size:12px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:6px;background:rgba(15,16,20,0.72);border:1px solid rgba(255,255,255,0.16);">
         <span style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(meta.name)}</span>
@@ -486,9 +497,10 @@ export function mountLegacyCourt(): () => void {
       <div style="padding:4px 7px;border-radius:5px;background:rgba(15,16,20,0.72);border:1px solid rgba(255,255,255,0.14);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
         ${esc(meta.types || capitalize(meta.cat || 'Card'))}
       </div>
-      <div style="margin-top:6px;padding:7px;border-radius:6px;background:rgba(15,16,20,0.62);border:1px solid rgba(255,255,255,0.12);min-height:66px;color:rgba(243,244,246,0.85);line-height:1.35;">
+      <div style="position:relative;margin-top:6px;padding:7px;border-radius:6px;background:rgba(15,16,20,0.62);border:1px solid rgba(255,255,255,0.12);min-height:66px;color:rgba(243,244,246,0.85);line-height:1.35;">
         ${traitList ? `<div style="font-weight:600;margin-bottom:3px;">Court Traits: ${esc(traitList)}</div>` : ''}
         <div style="opacity:0.75;">Loading original Magic card preview...</div>
+        ${ptText ? `<div style="position:absolute;right:6px;bottom:6px;padding:2px 7px;border-radius:5px;background:rgba(15,16,20,0.9);border:1px solid rgba(255,255,255,0.28);font-family:ui-monospace,monospace;font-weight:800;font-size:12px;">${esc(ptText)}</div>` : ''}
       </div>
     </div>`;
   }
@@ -526,6 +538,61 @@ export function mountLegacyCourt(): () => void {
     }
     const timerHtml = turns !== null ? `<span class="font-mono opacity-75 ml-0.5">${turns}t</span>` : '';
     return `<span class="trait-pill ${cls}" data-trait-tip="${esc(traitId)}">${t.icon}<span>${esc(t.name)}</span>${timerHtml}</span>`;
+  }
+
+  function statValueColor(val: EffectiveStat): string {
+    if (val.total > val.printed) return 'var(--success)';
+    if (val.total < val.printed) return 'var(--error)';
+    if (val.overridden) return 'var(--warning)';
+    return 'var(--foreground)';
+  }
+
+  function renderPTNumbersHtml(entity: Entity): string {
+    const eff = getEffectiveStats(entity);
+    const pCol = statValueColor(eff.power);
+    const tCol = statValueColor(eff.toughness);
+    return `<span style="color:${pCol}">${eff.power.total}</span><span class="opacity-50">/</span><span style="color:${tCol}">${eff.toughness.total}</span>`;
+  }
+
+  function renderPTStatCards(entity: Entity, entityKey: string, bgClass: string): string {
+    const eff = getEffectiveStats(entity);
+    return STAT_DEFS.map((s) => {
+      const val = eff[s.key];
+      const valColor = statValueColor(val);
+      const printedLabel = val.printedText ?? String(val.printed);
+      let subText = `Base ${printedLabel}`;
+      let subColor = 'var(--muted-foreground)';
+      if (val.overridden) {
+        subText = `Set ${val.base}${val.mod !== 0 ? ` (${fmtSigned(val.mod)})` : ''}`;
+        subColor = 'var(--warning)';
+      } else if (val.mod !== 0) {
+        subText = `Base ${printedLabel} (${fmtSigned(val.mod)})`;
+        subColor = val.mod > 0 ? 'var(--success)' : 'var(--error)';
+      }
+      return `<div class="rounded-lg border border-[var(--card-border)] ${bgClass} py-2 px-1.5 text-center cursor-help hover:border-[var(--primary)] transition" data-stat-tip="${s.key}" data-stat-entity="${esc(entityKey)}">
+        <div class="text-xs font-semibold uppercase tracking-wide text-[var(--muted-foreground)]">${s.label}</div>
+        <div class="text-lg font-mono font-bold tabular-nums leading-tight mt-0.5" style="color:${valColor}">${val.total}</div>
+        <div class="text-[11px] font-mono tabular-nums whitespace-nowrap mt-0.5" style="color:${subColor}">${esc(subText)}</div>
+      </div>`;
+    }).join('');
+  }
+
+  function renderStatBreakdownRows(eff: EffectiveStat): string {
+    return eff.sources
+      .map((src) => {
+        if (src.kind === 'base') {
+          const baseStr = eff.printedText && eff.printedText !== String(src.delta)
+            ? `${eff.printedText} (${src.delta})`
+            : String(src.delta);
+          return `<div class="flex justify-between gap-4"><span>${esc(src.label)}</span><span class="font-mono">${esc(baseStr)}</span></div>`;
+        }
+        if (src.kind === 'override') {
+          return `<div class="flex justify-between gap-4" style="color:var(--warning)"><span>${esc(src.label)}</span><span class="font-mono font-semibold">→ ${src.delta}</span></div>`;
+        }
+        const col = src.delta > 0 ? 'var(--success)' : 'var(--error)';
+        return `<div class="flex justify-between gap-4"><span>${esc(src.label)}</span><span class="font-mono font-semibold" style="color:${col}">${fmtSigned(src.delta)}</span></div>`;
+      })
+      .join('');
   }
 
   /* =========================================================================
@@ -672,20 +739,14 @@ export function mountLegacyCourt(): () => void {
         state.stress >= 70 ? 'var(--error)' : state.stress >= 40 ? 'var(--warning)' : 'var(--chart-2)';
     }
 
-    const eff = getEffectiveStats(cmdr);
+    const ptBadge = byId('cmdr-pt-badge');
+    if (ptBadge) {
+      ptBadge.dataset.ptTip = 'commander';
+      ptBadge.innerHTML = renderPTNumbersHtml(cmdr);
+    }
     const statsGrid = byId('cmdr-stats-grid');
     if (statsGrid) {
-      statsGrid.innerHTML = STAT_DEFS.map((s) => {
-        const val = eff[s.key];
-        const modColor =
-          val.mod > 0 ? 'var(--success)' : val.mod < 0 ? 'var(--error)' : 'var(--muted-foreground)';
-        const modStr = val.mod !== 0 ? fmtSigned(val.mod) : '—';
-        return `<div class="rounded-lg border border-[var(--card-border)] bg-[var(--content)] py-2 px-1 text-center cursor-help" data-stat-tip="${s.key}">
-          <div class="text-xs font-semibold text-[var(--muted-foreground)]">${s.short}</div>
-          <div class="text-base font-mono font-bold tabular-nums leading-tight mt-0.5">${val.total}</div>
-          <div class="text-xs font-mono tabular-nums" style="color:${modColor}">${modStr}</div>
-        </div>`;
-      }).join('');
+      statsGrid.innerHTML = renderPTStatCards(cmdr, 'commander', 'bg-[var(--content)]');
     }
 
     const permEl = byId('cmdr-perm-traits');
@@ -966,6 +1027,13 @@ export function mountLegacyCourt(): () => void {
     filtered.sort((a, b) => {
       if (sortBy === 'opinion_desc') return b.opinion.score - a.opinion.score;
       if (sortBy === 'opinion_asc') return a.opinion.score - b.opinion.score;
+      if (sortBy === 'power_desc') {
+        const sA = getEffectiveStats(a.minion);
+        const sB = getEffectiveStats(b.minion);
+        if (sB.power.total !== sA.power.total) return sB.power.total - sA.power.total;
+        if (sB.toughness.total !== sA.toughness.total) return sB.toughness.total - sA.toughness.total;
+        return b.opinion.score - a.opinion.score;
+      }
       return a.minion.name.localeCompare(b.minion.name);
     });
 
@@ -1024,9 +1092,12 @@ export function mountLegacyCourt(): () => void {
             <div class="opinion-center-mark"></div>
             <div class="opinion-fill" style="left:${barLeft}; width:${barWidth}; background:${barColor};"></div>
           </div>
-          <div class="flex flex-wrap gap-1">
-            ${minion.permTraits.map((t) => renderTraitPill(t)).join('')}
-            ${minion.tempTraits.map((t) => renderTraitPill(t.id, t.turns)).join('')}
+          <div class="flex items-end justify-between gap-2">
+            <div class="flex flex-wrap gap-1 min-w-0">
+              ${minion.permTraits.map((t) => renderTraitPill(t)).join('')}
+              ${minion.tempTraits.map((t) => renderTraitPill(t.id, t.turns)).join('')}
+            </div>
+            <span class="pt-badge" data-pt-tip="${esc(minion.id)}">${renderPTNumbersHtml(minion)}</span>
           </div>
         </div>`;
       })
@@ -1043,7 +1114,6 @@ export function mountLegacyCourt(): () => void {
     }
     const op = computeOpinion(m, state.commander, state);
     const mood = opinionMoodLabel(op.score);
-    const mStats = getEffectiveStats(m);
 
     const artBanner = byId('minion-modal-art-banner');
     if (artBanner) {
@@ -1059,6 +1129,11 @@ export function mountLegacyCourt(): () => void {
     }
     const modalPips = byId('minion-modal-pips');
     if (modalPips) modalPips.innerHTML = renderPips(m.colors, m.manaCost);
+    const modalPtBadge = byId('minion-modal-pt-badge');
+    if (modalPtBadge) {
+      modalPtBadge.dataset.ptTip = m.id;
+      modalPtBadge.innerHTML = renderPTNumbersHtml(m);
+    }
     const modalType = byId('minion-modal-type');
     if (modalType) modalType.textContent = m.types;
 
@@ -1096,16 +1171,7 @@ export function mountLegacyCourt(): () => void {
 
     const statsEl = byId('minion-modal-stats');
     if (statsEl) {
-      statsEl.innerHTML = STAT_DEFS.map((s) => {
-        const v = mStats[s.key];
-        const modCol =
-          v.mod > 0 ? 'var(--success)' : v.mod < 0 ? 'var(--error)' : 'var(--muted-foreground)';
-        return `<div class="rounded-lg border border-[var(--card-border)] bg-[var(--card)] py-1.5 px-1 text-center">
-          <div class="text-xs text-[var(--muted-foreground)]">${s.short}</div>
-          <div class="text-sm font-mono font-bold tabular-nums">${v.total}</div>
-          <div class="text-xs font-mono" style="color:${modCol}">${v.mod ? fmtSigned(v.mod) : '—'}</div>
-        </div>`;
-      }).join('');
+      statsEl.innerHTML = renderPTStatCards(m, m.id, 'bg-[var(--card)]');
     }
 
     const traitsEl = byId('minion-modal-traits');
@@ -1151,10 +1217,10 @@ export function mountLegacyCourt(): () => void {
     if (modalAp) modalAp.textContent = `${state.ap} / ${state.maxAp} AP left this turn`;
     const canAct = state.ap > 0 && !m.sideboarded;
     const actions: Array<{ id: MinionActionType; label: string; stat: string; hint: string }> = [
-      { id: 'banter', label: 'Banter', stat: 'Charisma', hint: 'Jokes & table talk' },
-      { id: 'bribe', label: 'Bribe', stat: 'Greed', hint: 'Toss Treasure tokens' },
-      { id: 'spar', label: 'Spar', stat: 'Might', hint: 'Courtyard flex/brawl' },
-      { id: 'scheme', label: 'Gossip', stat: 'Cunning', hint: 'Rumor & foil plots' },
+      { id: 'banter', label: 'Banter', stat: 'Social', hint: 'Jokes & table talk' },
+      { id: 'bribe', label: 'Bribe', stat: 'Treasure', hint: 'Toss shiny tokens' },
+      { id: 'spar', label: 'Spar', stat: 'P/T Brawl', hint: 'Flex your stats' },
+      { id: 'scheme', label: 'Gossip', stat: 'Intrigue', hint: 'Rumors & foil plots' },
     ];
     const actionsEl = byId('minion-modal-actions');
     if (actionsEl) {
@@ -1341,12 +1407,29 @@ export function mountLegacyCourt(): () => void {
           for (const c of res.cards) {
             byName.set(c.name.toLowerCase(), c);
           }
-          const applyCardArt = (card: { name: string; artUrl: string | null; imageUrl?: string | null; manaCost?: string | null }) => {
+          const applyCardArt = (card: {
+            name: string;
+            artUrl: string | null;
+            imageUrl?: string | null;
+            manaCost?: string | null;
+            baseStats?: Stats;
+            printedPower?: string | null;
+            printedToughness?: string | null;
+            types?: string;
+          }) => {
             const hit = byName.get(card.name.toLowerCase());
             if (!hit) return;
             if (hit.artUrl) card.artUrl = hit.artUrl;
             if (hit.imageUrl) card.imageUrl = hit.imageUrl;
             if (hit.manaCost && !card.manaCost) card.manaCost = hit.manaCost;
+            if (card.baseStats && hit.stats) {
+              card.baseStats = { ...hit.stats };
+              if (hit.printedPower !== undefined) card.printedPower = hit.printedPower;
+              if (hit.printedToughness !== undefined) card.printedToughness = hit.printedToughness;
+            }
+            if (hit.types && card.types && card.types.length < hit.types.length) {
+              card.types = hit.types;
+            }
           };
 
           applyCardArt(targetState.commander);
@@ -1472,11 +1555,16 @@ export function mountLegacyCourt(): () => void {
             : c.cat === 'creature'
               ? 'Court (Creature)'
               : `Event (${capitalize(c.cat)})`;
+          const ptPill =
+            (isC || c.cat === 'creature') && c.stats
+              ? `<span class="font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] shrink-0">${esc(c.printedPower ?? c.stats.power)}/${esc(c.printedToughness ?? c.stats.toughness)}</span>`
+              : '';
           return `<div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-xs">
           <div class="flex items-center gap-2 min-w-0 cursor-help" data-card-preview="${esc(c.name)}">
             <div class="art-frame w-9 h-7 rounded border border-[var(--border)] shrink-0">${renderCardArtInner(c, 'avatar')}</div>
             <div class="flex items-center gap-0.5 shrink-0">${renderPips(c.colors, c.manaCost ?? null)}</div>
             <span class="font-semibold truncate">${esc(c.name)}</span>
+            ${ptPill}
             <span class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--muted-foreground)] shrink-0">${badgeText}</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
@@ -1573,6 +1661,12 @@ export function mountLegacyCourt(): () => void {
   /* =========================================================================
      EVENT LISTENERS (ALL SCOPED TO AbortController FOR CLEAN UNMOUNT)
      ========================================================================= */
+  function resolveEntityForTip(entityKey?: string): Entity | null {
+    if (!state) return null;
+    if (!entityKey || entityKey === 'commander') return state.commander;
+    return state.minions.find((m) => m.id === entityKey) ?? null;
+  }
+
   document.addEventListener(
     'mouseover',
     (e) => {
@@ -1581,12 +1675,14 @@ export function mountLegacyCourt(): () => void {
       if (traitTarget && traitTarget.dataset.traitTip) {
         const t = TRAITS[traitTarget.dataset.traitTip];
         if (!t) return;
-        const mods = Object.entries(t.stats || {})
-          .map(([k, v]) => {
-            const sDef = STAT_DEFS.find((s) => s.key === k);
-            return `<span class="font-mono font-semibold" style="color:${(v ?? 0) > 0 ? 'var(--success)' : 'var(--error)'}">${fmtSigned(v ?? 0)} ${sDef ? sDef.label : k}</span>`;
-          })
-          .join(' · ');
+        const pMod = t.stats?.power ?? 0;
+        const tMod = t.stats?.toughness ?? 0;
+        const hasPtMod = pMod !== 0 || tMod !== 0;
+        const ptModHtml = t.baseOverride
+          ? `<span class="font-mono font-semibold" style="color:var(--warning)">Base P/T → ${t.baseOverride.power ?? '?'}/${t.baseOverride.toughness ?? '?'}</span>`
+          : hasPtMod
+            ? `P/T Modifier: <span class="font-mono font-semibold"><span style="color:${pMod > 0 ? 'var(--success)' : pMod < 0 ? 'var(--error)' : 'var(--muted-foreground)'}">${fmtSigned(pMod)}</span>/<span style="color:${tMod > 0 ? 'var(--success)' : tMod < 0 ? 'var(--error)' : 'var(--muted-foreground)'}">${fmtSigned(tMod)}</span></span>`
+            : '';
         const likes = Object.entries(t.likes || {})
           .map(([k, v]) => `${TRAITS[k]?.name || k} (${fmtSigned(v)})`)
           .join(', ');
@@ -1599,7 +1695,7 @@ export function mountLegacyCourt(): () => void {
             <span class="text-xs uppercase px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--muted-foreground)]">${t.kind}</span>
           </div>
           <p class="text-[var(--muted-foreground)] italic mt-1">"${formatRichText(t.flavor)}"</p>
-          ${mods ? `<div class="mt-1.5 pt-1.5 border-t border-[var(--card-border)]">${mods}</div>` : ''}
+          ${ptModHtml ? `<div class="mt-1.5 pt-1.5 border-t border-[var(--card-border)]">${ptModHtml}</div>` : ''}
           ${t.general ? `<div class="mt-1">General Opinion: <span class="font-mono font-semibold" style="color:${t.general > 0 ? 'var(--success)' : 'var(--error)'}">${fmtSigned(t.general)}</span></div>` : ''}
           ${t.sameOpinion ? `<div class="mt-0.5">Same Trait Opinion: <span class="font-mono font-semibold" style="color:${t.sameOpinion > 0 ? 'var(--success)' : 'var(--error)'}">${fmtSigned(t.sameOpinion)}</span></div>` : ''}
           ${likes ? `<div class="mt-1 text-[var(--muted-foreground)]"><span style="color:var(--success)">Likes:</span> ${esc(likes)}</div>` : ''}
@@ -1609,22 +1705,45 @@ export function mountLegacyCourt(): () => void {
         return;
       }
 
+      const ptTarget = target?.closest<HTMLElement>('[data-pt-tip]');
+      if (ptTarget && state) {
+        const entity = resolveEntityForTip(ptTarget.dataset.ptTip);
+        if (!entity) return;
+        const eff = getEffectiveStats(entity);
+        const printedP = eff.power.printedText ?? String(eff.power.printed);
+        const printedT = eff.toughness.printedText ?? String(eff.toughness.printed);
+        const html = `
+          <div class="font-bold flex items-center justify-between gap-3">
+            <span class="truncate">${esc(entity.name)}</span>
+            <span class="font-mono">${renderPTNumbersHtml(entity)}</span>
+          </div>
+          <div class="text-[var(--muted-foreground)] mt-0.5">Printed P/T: <span class="font-mono">${esc(printedP)}/${esc(printedT)}</span></div>
+          <div class="mt-1.5 pt-1.5 border-t border-[var(--card-border)] space-y-1.5">
+            <div>
+              <div class="font-semibold text-[var(--muted-foreground)] mb-0.5">Power (${eff.power.total})</div>
+              <div class="space-y-0.5">${renderStatBreakdownRows(eff.power)}</div>
+            </div>
+            <div class="pt-1 border-t border-[var(--card-border)]">
+              <div class="font-semibold text-[var(--muted-foreground)] mb-0.5">Toughness (${eff.toughness.total})</div>
+              <div class="space-y-0.5">${renderStatBreakdownRows(eff.toughness)}</div>
+            </div>
+          </div>
+        `;
+        showTooltip(html, e.clientX, e.clientY);
+        return;
+      }
+
       const statTarget = target?.closest<HTMLElement>('[data-stat-tip]');
       if (statTarget && statTarget.dataset.statTip && state) {
         const key = statTarget.dataset.statTip as StatKey;
         const sDef = STAT_DEFS.find((s) => s.key === key);
-        if (!sDef) return;
-        const eff = getEffectiveStats(state.commander)[key];
-        const rows = eff.sources
-          .map(
-            (src) =>
-              `<div class="flex justify-between gap-4"><span>${esc(src.label)}</span><span class="font-mono">${src.label === 'Base' ? src.delta : fmtSigned(src.delta)}</span></div>`,
-          )
-          .join('');
+        const entity = resolveEntityForTip(statTarget.dataset.statEntity);
+        if (!sDef || !entity) return;
+        const eff = getEffectiveStats(entity)[key];
         const html = `
-          <div class="font-bold">${sDef.label}: <span class="font-mono">${eff.total}</span></div>
+          <div class="font-bold">${sDef.label}: <span class="font-mono" style="color:${statValueColor(eff)}">${eff.total}</span></div>
           <p class="text-[var(--muted-foreground)] mt-0.5">${esc(sDef.desc)}</p>
-          <div class="mt-1.5 pt-1.5 border-t border-[var(--card-border)] space-y-0.5">${rows}</div>
+          <div class="mt-1.5 pt-1.5 border-t border-[var(--card-border)] space-y-0.5">${renderStatBreakdownRows(eff)}</div>
         `;
         showTooltip(html, e.clientX, e.clientY);
         return;
@@ -1655,8 +1774,14 @@ export function mountLegacyCourt(): () => void {
       const related = e.relatedTarget as HTMLElement | null;
       const traitTarget = target?.closest<HTMLElement>('[data-trait-tip]');
       const statTarget = target?.closest<HTMLElement>('[data-stat-tip]');
-      if (traitTarget || statTarget) {
-        if (!related || (!traitTarget?.contains(related) && !statTarget?.contains(related))) {
+      const ptTarget = target?.closest<HTMLElement>('[data-pt-tip]');
+      if (traitTarget || statTarget || ptTarget) {
+        if (
+          !related ||
+          (!traitTarget?.contains(related) &&
+            !statTarget?.contains(related) &&
+            !ptTarget?.contains(related))
+        ) {
           hideTooltip();
         }
       }
