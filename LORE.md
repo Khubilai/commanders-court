@@ -29,6 +29,7 @@ Every Magic card type has a clear physical home and narrative role in the castle
 
 ### Castle Zones (Game Zone → Castle Space)
 For mechanics involving cards moving between zones:
+- **Maybeboard** → **The Maybe Castle** *(The Guest House)* — a cozy neighboring annex across the courtyard where prospective cards stay while auditioning for a spot in the main 99
 - **Sideboard / Benched Minions** → **The Dungeons / Time-Out Barracks** (where benched or mutinous minions cool off)
 - **Graveyard** → **The Crypts / Catacombs** (where fallen creatures rest—until necromancy drags them back upstairs)
 - **Exile** → **Banishment Beyond the Drawbridge** (or the Turnip Farm, in *Swords to Plowshares*' case)
@@ -37,7 +38,7 @@ For mechanics involving cards moving between zones:
 
 ## 3. Design Guardrails (Checklist for New Features & Events)
 
-1. **Diegetic Framing First**: Name UI tabs, panels, and event settings after the castle wings (*Court*, *Library*, *Treasury*, *Armory*, *Grounds*, *Guest Wing*) rather than abstract menu jargon wherever it fits naturally.
+1. **Diegetic Framing First**: Name UI tabs, panels, and event settings after the castle wings (*Court*, *Library*, *Treasury*, *Armory*, *Grounds*, *Guest Wing*, *Maybe Castle*) rather than abstract menu jargon wherever it fits naturally.
 2. **Cards Stay in Their Wing's Role**:
    - Never treat non-creatures as sentient courtiers (reinforces Guardrail #1 in `AGENTS.md`).
    - Artifacts are physical objects stored in the Treasury, Armory, or Stables—never talking minions—unless they are Artifact Creatures.
