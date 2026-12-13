@@ -9,3 +9,4 @@ export * from './opinion.js';
 export * from './events.js';
 export * from './parser.js';
 export * from './simulation.js';
+export * from './persistence.js';

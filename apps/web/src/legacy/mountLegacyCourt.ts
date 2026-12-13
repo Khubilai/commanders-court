@@ -14,8 +14,11 @@ import {
   computePairOpinion,
   createInitialState,
   deStressCommander,
+  deserializeGameState,
   drawNextSpellEvent,
   fmtSigned,
+  formatChronicleMarkdown,
+  formatSharedChronicleMarkdown,
   getConflictingPermTrait,
   getEffectiveStats,
   hashStr,
@@ -26,6 +29,7 @@ import {
   performMinionAction as enginePerformMinionAction,
   rallyThe99,
   resolveEventChoice,
+  serializeGameState,
   togglePermanentTrait,
   toggleSideboard as engineToggleSideboard,
   tryEnrichWithScryfall,
@@ -38,6 +42,8 @@ import {
   type ManaColor,
   type MilestoneInfo,
   type MinionActionType,
+  type SerializedCampaignState,
+  type SharedChronicleData,
   type StatKey,
   type Stats,
 } from '@commanders-court/engine';
@@ -103,6 +109,14 @@ export function mountLegacyCourt(): () => void {
   let commanderTraitWarning: string | null = null;
   let minionTraitWarning: string | null = null;
   let pendingParsedCards: ClassifiedCard[] = [];
+
+  const STORAGE_SAVE_KEY = 'commanders_court_saved_reign_v1';
+  const STORAGE_CAMPAIGN_ID_KEY = 'commanders_court_campaign_id_v1';
+  let activePresetKey: string | null = 'krenko';
+  let isViewingSavedReign = false;
+  let serverSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeSharedChronicle: SharedChronicleData | null = null;
+  let lastSharedUrl: string | null = null;
 
   let enrichmentGeneration = 0;
   let isEnrichingDeck = false;
@@ -1487,12 +1501,359 @@ export function mountLegacyCourt(): () => void {
     } finally {
       if (!signal.aborted && gen === enrichmentGeneration && state === targetState) {
         isEnrichingDeck = false;
+        if (isViewingSavedReign) {
+          persistCurrentReign({ syncServer: false });
+        }
         renderAll();
       }
     }
   }
 
-  function startNewSimulation(nextState: GameState): void {
+  /* =========================================================================
+     CAMPAIGN SAVE / LOAD (localStorage + optional API sync) & CHRONICLE EXPORT
+     ========================================================================= */
+  function readSavedReignRaw(): SerializedCampaignState | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_SAVE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object') return null;
+      const candidate = parsed as Partial<SerializedCampaignState>;
+      if (
+        typeof candidate.deckName !== 'string' ||
+        typeof candidate.turn !== 'number' ||
+        !candidate.commander?.name
+      ) {
+        return null;
+      }
+      return candidate as SerializedCampaignState;
+    } catch {
+      return null;
+    }
+  }
+
+  function syncPresetSelect(presetKey: string | null, commanderName: string): void {
+    const sel = byId<HTMLSelectElement>('preset-select');
+    if (!sel) return;
+    if (presetKey && presetKey !== '__custom__') {
+      const builtIn = sel.querySelector<HTMLOptionElement>(`option[value="${presetKey}"]`);
+      if (builtIn) {
+        sel.value = presetKey;
+        return;
+      }
+    }
+    let customOpt = sel.querySelector<HTMLOptionElement>('option[value="__custom__"]');
+    if (!customOpt) {
+      customOpt = document.createElement('option');
+      customOpt.value = '__custom__';
+      sel.appendChild(customOpt);
+    }
+    customOpt.textContent = `Custom: ${commanderName}`;
+    sel.value = '__custom__';
+  }
+
+  function syncSaveControls(): void {
+    const saved = readSavedReignRaw();
+    const resumeBtn = byId<HTMLButtonElement>('btn-resume-save');
+    const resumeLabel = byId('btn-resume-save-label');
+    const resetBtn = byId<HTMLButtonElement>('btn-reset-save');
+    const shareBtn = byId<HTMLButtonElement>('btn-share-chronicle');
+
+    if (shareBtn) {
+      shareBtn.classList.toggle('hidden', apiAvailable !== true);
+    }
+
+    if (!saved) {
+      resumeBtn?.classList.add('hidden');
+      resetBtn?.classList.add('hidden');
+      return;
+    }
+
+    if (resumeBtn) {
+      resumeBtn.classList.remove('hidden');
+      resumeBtn.title = `Resume saved reign: Turn ${saved.turn} — ${saved.commander.name} (${saved.deckName})`;
+      resumeBtn.style.borderColor = !isViewingSavedReign ? 'var(--primary)' : 'var(--border)';
+      resumeBtn.style.color = !isViewingSavedReign ? 'var(--primary)' : 'var(--foreground)';
+    }
+    if (resumeLabel) {
+      resumeLabel.textContent = !isViewingSavedReign
+        ? `Resume Last Reign (T${saved.turn})`
+        : `Resume Last Reign`;
+    }
+    if (resetBtn) {
+      resetBtn.classList.remove('hidden');
+    }
+  }
+
+  function scheduleServerCampaignSync(serialized: SerializedCampaignState): void {
+    if (apiAvailable !== true) return;
+    if (serverSaveTimer) clearTimeout(serverSaveTimer);
+    serverSaveTimer = setTimeout(() => {
+      serverSaveTimer = null;
+      if (signal.aborted || apiAvailable !== true) return;
+      let existingId: string | undefined;
+      try {
+        existingId = localStorage.getItem(STORAGE_CAMPAIGN_ID_KEY) || undefined;
+      } catch {
+        existingId = undefined;
+      }
+      void fetch('./api/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: existingId,
+          deckName: serialized.deckName,
+          commanderName: serialized.commander.name,
+          turn: serialized.turn,
+          state: serialized,
+        }),
+        signal,
+      })
+        .then(async (resp) => {
+          if (!resp.ok) return;
+          const json = (await resp.json()) as { campaign?: { id?: string } };
+          if (json.campaign?.id) {
+            try {
+              localStorage.setItem(STORAGE_CAMPAIGN_ID_KEY, json.campaign.id);
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
+        })
+        .catch(() => {
+          // Non-blocking best-effort server persistence
+        });
+    }, 1200);
+  }
+
+  function persistCurrentReign(options: { syncServer?: boolean } = {}): void {
+    if (!state) return;
+    const serialized = serializeGameState(state, { presetKey: activePresetKey });
+    try {
+      localStorage.setItem(STORAGE_SAVE_KEY, JSON.stringify(serialized));
+    } catch {
+      // Ignore private browsing or storage quota errors
+    }
+    isViewingSavedReign = true;
+    syncSaveControls();
+    if (options.syncServer !== false) {
+      scheduleServerCampaignSync(serialized);
+    }
+  }
+
+  function resumeSavedReign(silent = false): boolean {
+    const raw = readSavedReignRaw();
+    if (!raw) return false;
+    const restored = deserializeGameState(raw);
+    if (!restored) return false;
+    activePresetKey = restored.presetKey;
+    isViewingSavedReign = true;
+    syncPresetSelect(restored.presetKey, restored.state.commander.name);
+    startNewSimulation(restored.state, { autoSave: false, keepSavedFlag: true });
+    if (!silent) {
+      showFeedbackBox(
+        `Resumed saved reign: Turn ${restored.state.turn} with ${restored.state.commander.name} (${restored.state.deckName}).`,
+        'good',
+      );
+    }
+    return true;
+  }
+
+  function resetSavedReign(): void {
+    if (serverSaveTimer) {
+      clearTimeout(serverSaveTimer);
+      serverSaveTimer = null;
+    }
+    let storedId: string | null = null;
+    try {
+      storedId = localStorage.getItem(STORAGE_CAMPAIGN_ID_KEY);
+      localStorage.removeItem(STORAGE_SAVE_KEY);
+      localStorage.removeItem(STORAGE_CAMPAIGN_ID_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    if (storedId && apiAvailable === true) {
+      void fetch(`./api/campaigns/${encodeURIComponent(storedId)}`, {
+        method: 'DELETE',
+        signal,
+      }).catch(() => {
+        // Ignore network errors
+      });
+    }
+    isViewingSavedReign = false;
+    const selVal = byId<HTMLSelectElement>('preset-select')?.value || 'krenko';
+    const nextKey = selVal === '__custom__' ? 'krenko' : selVal;
+    syncPresetSelect(nextKey, '');
+    loadPreset(nextKey);
+    syncSaveControls();
+    showFeedbackBox('Saved reign cleared. Started a fresh Turn 1 reign!', 'neutral');
+  }
+
+  async function copyTextToClipboard(text: string): Promise<boolean> {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fall through to legacy textarea copy
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function flashButtonLabel(btn: HTMLElement | null, tempLabel: string, durationMs = 2000): void {
+    if (!btn) return;
+    const orig = btn.dataset.origLabel || btn.textContent || '';
+    btn.dataset.origLabel = orig;
+    btn.textContent = tempLabel;
+    setTimeout(() => {
+      if (!signal.aborted && btn.textContent === tempLabel) {
+        btn.textContent = orig;
+      }
+    }, durationMs);
+  }
+
+  async function handleCopyChronicleRecap(): Promise<void> {
+    if (!state) return;
+    const md = formatChronicleMarkdown(state, { shareUrl: lastSharedUrl });
+    const copied = await copyTextToClipboard(md);
+    const btn = byId('btn-copy-chronicle');
+    if (copied) {
+      flashButtonLabel(btn, '✓ Copied for Discord!');
+    } else {
+      flashButtonLabel(btn, 'Copy failed');
+    }
+  }
+
+  function renderChronicleShareBanner(url: string): void {
+    const banner = byId('chronicle-share-banner');
+    if (!banner) return;
+    banner.innerHTML = `
+      <div class="min-w-0 flex-1 flex items-center gap-1.5">
+        <span style="color:var(--success)">✓</span>
+        <span class="text-[var(--muted-foreground)] shrink-0">Share link ready:</span>
+        <a href="${esc(url)}" class="text-[var(--link)] hover:underline truncate font-mono">${esc(url)}</a>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" data-copy-share-url="${esc(url)}" class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer">Copy URL</button>
+        <button type="button" data-dismiss-share-banner class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer px-1">✕</button>
+      </div>
+    `;
+    banner.classList.remove('hidden');
+  }
+
+  async function handleShareChronicleLink(): Promise<void> {
+    if (!state || state.chronicle.length === 0) return;
+    const btn = byId<HTMLButtonElement>('btn-share-chronicle');
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await fetch('./api/chronicles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deckName: state.deckName,
+          commanderName: state.commander.name,
+          turns: state.turn,
+          entries: state.chronicle.slice(0, 200),
+        }),
+        signal,
+      });
+      if (!resp.ok) {
+        flashButtonLabel(btn, 'Share failed');
+        return;
+      }
+      const json = (await resp.json()) as { chronicle?: { id?: string } };
+      const id = json.chronicle?.id;
+      if (!id) {
+        flashButtonLabel(btn, 'Share failed');
+        return;
+      }
+      const url = `${window.location.origin}${window.location.pathname}?chronicle=${encodeURIComponent(id)}`;
+      lastSharedUrl = url;
+      await copyTextToClipboard(url);
+      renderChronicleShareBanner(url);
+      flashButtonLabel(btn, '✓ Link Copied!');
+    } catch {
+      flashButtonLabel(btn, 'Share unavailable');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function closeSharedChronicleModal(): void {
+    activeSharedChronicle = null;
+    hideCardPreview();
+    byId('shared-chronicle-modal')?.classList.add('hidden');
+  }
+
+  function renderSharedChronicleModal(chronicle: SharedChronicleData): void {
+    activeSharedChronicle = chronicle;
+    const titleEl = byId('shared-chronicle-title');
+    if (titleEl) titleEl.textContent = `${chronicle.commanderName} — ${chronicle.deckName}`;
+    const metaEl = byId('shared-chronicle-meta');
+    if (metaEl) {
+      metaEl.textContent = `Turn ${chronicle.turns} · ${chronicle.entries.length} recorded chronicle entries`;
+    }
+    const listEl = byId('shared-chronicle-list');
+    if (listEl) {
+      listEl.innerHTML = chronicle.entries
+        .map((item) => {
+          const dotCol =
+            item.tone === 'good'
+              ? 'var(--success)'
+              : item.tone === 'bad'
+                ? 'var(--error)'
+                : item.tone === 'warn'
+                  ? 'var(--warning)'
+                  : 'var(--muted-foreground)';
+          return `<div class="flex items-start gap-2.5 p-2.5 rounded-lg bg-[var(--content)] border border-[var(--card-border)] text-xs">
+            <span class="w-2 h-2 rounded-full mt-1.5 shrink-0" style="background:${dotCol}"></span>
+            <div class="min-w-0 flex-1">
+              <span class="font-mono font-semibold text-[var(--muted-foreground)] mr-1.5">T${item.turn}</span>
+              <span>${formatRichText(item.text)}</span>
+            </div>
+          </div>`;
+        })
+        .join('');
+    }
+    byId('shared-chronicle-modal')?.classList.remove('hidden');
+  }
+
+  async function loadSharedChronicleFromUrl(): Promise<void> {
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get('chronicle')?.trim();
+    if (!id) return;
+    const hasApi = await detectApiAvailability();
+    if (!hasApi || signal.aborted) return;
+    try {
+      const resp = await fetch(`./api/chronicles/${encodeURIComponent(id)}`, { signal });
+      if (!resp.ok) return;
+      const json = (await resp.json()) as { chronicle?: SharedChronicleData };
+      if (json.chronicle && Array.isArray(json.chronicle.entries)) {
+        renderSharedChronicleModal(json.chronicle);
+      }
+    } catch {
+      // Ignore unreachable chronicle fetch
+    }
+  }
+
+  function startNewSimulation(
+    nextState: GameState,
+    options: { autoSave?: boolean; keepSavedFlag?: boolean } = {},
+  ): void {
     state = nextState;
     activeTab = 'event';
     inspectedMinionId = null;
@@ -1500,6 +1861,10 @@ export function mountLegacyCourt(): () => void {
     editingMinionTraits = false;
     commanderTraitWarning = null;
     minionTraitWarning = null;
+    lastSharedUrl = null;
+    if (!options.keepSavedFlag) {
+      isViewingSavedReign = false;
+    }
     const gen = ++enrichmentGeneration;
     const needsArt =
       !nextState.commander.artUrl ||
@@ -1509,7 +1874,13 @@ export function mountLegacyCourt(): () => void {
     isEnrichingDeck = needsArt;
     byId('milestone-banner')?.classList.add('hidden');
     byId('interaction-feedback')?.classList.add('hidden');
+    byId('chronicle-share-banner')?.classList.add('hidden');
     renderAll();
+    if (options.autoSave) {
+      persistCurrentReign();
+    } else {
+      syncSaveControls();
+    }
     if (needsArt) {
       void enrichActiveDeckArt(nextState, gen);
     }
@@ -1517,7 +1888,10 @@ export function mountLegacyCourt(): () => void {
 
   function loadPreset(presetKey: string): void {
     const next = loadPresetDeckState(presetKey);
-    if (next) startNewSimulation(next);
+    if (next) {
+      activePresetKey = presetKey;
+      startNewSimulation(next);
+    }
   }
 
   function handleAdvanceTurn(): void {
@@ -1525,6 +1899,7 @@ export function mountLegacyCourt(): () => void {
     const { milestone } = engineAdvanceTurn(state);
     showMilestone(milestone);
     byId('interaction-feedback')?.classList.add('hidden');
+    persistCurrentReign();
     renderAll();
   }
 
@@ -1896,21 +2271,62 @@ Spells:
       const cmdrCard = pendingParsedCards[cmdrIdx];
       const creatures = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat === 'creature');
       const spells = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat !== 'creature');
-      const sel = byId<HTMLSelectElement>('preset-select');
-      if (sel) {
-        let customOpt = sel.querySelector<HTMLOptionElement>('option[value="__custom__"]');
-        if (!customOpt) {
-          customOpt = document.createElement('option');
-          customOpt.value = '__custom__';
-          sel.appendChild(customOpt);
-        }
-        customOpt.textContent = `Custom: ${cmdrCard.name}`;
-        sel.value = '__custom__';
-      }
+      activePresetKey = '__custom__';
+      syncPresetSelect('__custom__', cmdrCard.name);
       closeImportModal();
       startNewSimulation(
         createInitialState(`${cmdrCard.name} — Custom Deck`, cmdrCard, creatures, spells),
+        { autoSave: true },
       );
+    },
+    { signal },
+  );
+
+  byId('btn-resume-save')?.addEventListener(
+    'click',
+    () => {
+      resumeSavedReign(false);
+    },
+    { signal },
+  );
+
+  byId('btn-reset-save')?.addEventListener(
+    'click',
+    () => {
+      resetSavedReign();
+    },
+    { signal },
+  );
+
+  byId('btn-copy-chronicle')?.addEventListener(
+    'click',
+    () => {
+      void handleCopyChronicleRecap();
+    },
+    { signal },
+  );
+
+  byId('btn-share-chronicle')?.addEventListener(
+    'click',
+    () => {
+      void handleShareChronicleLink();
+    },
+    { signal },
+  );
+
+  byId('btn-close-shared-chronicle')?.addEventListener('click', closeSharedChronicleModal, { signal });
+
+  byId('btn-copy-shared-chronicle')?.addEventListener(
+    'click',
+    () => {
+      if (!activeSharedChronicle) return;
+      const md = formatSharedChronicleMarkdown(activeSharedChronicle, window.location.href);
+      void copyTextToClipboard(md).then((ok) => {
+        flashButtonLabel(
+          byId('btn-copy-shared-chronicle'),
+          ok ? '✓ Copied!' : 'Copy failed',
+        );
+      });
     },
     { signal },
   );
@@ -1966,6 +2382,7 @@ Spells:
       const res = rallyThe99(state);
       if (!res) return;
       showFeedbackBox(res.message, res.tone);
+      persistCurrentReign();
       renderAll();
     },
     { signal },
@@ -1978,6 +2395,7 @@ Spells:
       const res = deStressCommander(state);
       if (!res) return;
       showFeedbackBox(res.message, res.tone);
+      persistCurrentReign();
       renderAll();
     },
     { signal },
@@ -1988,6 +2406,7 @@ Spells:
     () => {
       byId('milestone-banner')?.classList.add('hidden');
       if (state && state.authority <= 0) state.authority = 20;
+      persistCurrentReign();
       renderAll();
     },
     { signal },
@@ -2041,12 +2460,26 @@ Spells:
         return;
       }
 
+      if (target.closest('[data-dismiss-share-banner]')) {
+        byId('chronicle-share-banner')?.classList.add('hidden');
+        return;
+      }
+
+      const copyShareBtn = target.closest<HTMLElement>('[data-copy-share-url]');
+      if (copyShareBtn?.dataset.copyShareUrl) {
+        void copyTextToClipboard(copyShareBtn.dataset.copyShareUrl).then((ok) => {
+          flashButtonLabel(copyShareBtn, ok ? 'Copied ✓' : 'Failed');
+        });
+        return;
+      }
+
       const choiceBtn = target.closest<HTMLElement>('[data-choice-idx]');
       if (choiceBtn && state && state.currentEvent && !state.eventResolved) {
         const idx = parseInt(choiceBtn.dataset.choiceIdx || '-1', 10);
         const res = resolveEventChoice(state, idx);
         if (res) {
           showMilestone(res.milestone);
+          persistCurrentReign();
           renderAll();
         }
         return;
@@ -2090,6 +2523,7 @@ Spells:
         if (isCommanderTarget) commanderTraitWarning = null;
         else minionTraitWarning = null;
         hideTooltip();
+        persistCurrentReign();
         renderAll();
         return;
       }
@@ -2114,6 +2548,7 @@ Spells:
         );
         if (res) {
           showFeedbackBox(res.message, res.tone);
+          persistCurrentReign();
           renderAll();
         }
         return;
@@ -2126,6 +2561,7 @@ Spells:
         const res = engineAssignRole(state, roleBtn.dataset.minionId, role);
         if (res) {
           showFeedbackBox(res.message, res.tone);
+          persistCurrentReign();
           renderAll();
         }
         return;
@@ -2134,6 +2570,7 @@ Spells:
       const sbBtn = target.closest<HTMLElement>('[data-toggle-sb]');
       if (sbBtn && state && sbBtn.dataset.toggleSb) {
         if (engineToggleSideboard(state, sbBtn.dataset.toggleSb)) {
+          persistCurrentReign();
           renderAll();
         }
         return;
@@ -2143,6 +2580,7 @@ Spells:
       if (moveSpBtn && state && moveSpBtn.dataset.moveToSpell) {
         if (engineMoveMinionToSpellbook(state, moveSpBtn.dataset.moveToSpell)) {
           closeMinionModal();
+          persistCurrentReign();
           renderAll();
         }
         return;
@@ -2161,6 +2599,7 @@ Spells:
         if (sp) {
           drawNextSpellEvent(state, sp);
           activeTab = 'event';
+          persistCurrentReign();
           renderAll();
         }
         return;
@@ -2206,6 +2645,7 @@ Spells:
 
       if (target.id === 'minion-modal') closeMinionModal();
       if (target.id === 'import-modal') closeImportModal();
+      if (target.id === 'shared-chronicle-modal') closeSharedChronicleModal();
     },
     { signal },
   );
@@ -2218,6 +2658,7 @@ Spells:
         hideTooltip();
         closeMinionModal();
         closeImportModal();
+        closeSharedChronicleModal();
       }
     },
     { signal },
@@ -2260,10 +2701,17 @@ Spells:
     );
   }
 
-  // Boot immediately into Krenko's chaotic goblin court!
-  loadPreset('krenko');
+  // Resume saved reign automatically if present; otherwise boot into Krenko's goblin court!
+  if (!resumeSavedReign(true)) {
+    loadPreset('krenko');
+  }
+  void detectApiAvailability().then(() => {
+    if (!signal.aborted) syncSaveControls();
+  });
+  void loadSharedChronicleFromUrl();
 
   return () => {
+    if (serverSaveTimer) clearTimeout(serverSaveTimer);
     controller.abort();
   };
 }
