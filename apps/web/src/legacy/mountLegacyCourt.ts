@@ -48,6 +48,14 @@ import {
   type Stats,
 } from '@commanders-court/engine';
 import { renderInlineManaInEscaped, renderPips } from '../mana/manaSymbols.js';
+import {
+  computeCastleWings,
+  computeReignStatus,
+  normalizeHeraldicColors,
+  renderCommanderCrestSVG,
+  type ReignStatus,
+  type ReignTier,
+} from '../heraldry/commanderCrest.js';
 
 interface CardLike {
   name: string;
@@ -104,6 +112,7 @@ export function mountLegacyCourt(): () => void {
   let minionFilter = 'all';
   let reviewFilter = 'all';
   let inspectedMinionId: string | null = null;
+  let castleModalOpen = false;
   let editingCommanderTraits = false;
   let editingMinionTraits = false;
   let commanderTraitWarning: string | null = null;
@@ -441,28 +450,25 @@ export function mountLegacyCourt(): () => void {
     </div>`;
   }
 
-  function renderCrestSVG(colors: ManaColor[], name: string): string {
-    const map: Record<string, string> = {
-      W: '#e8dcad',
-      U: '#6db2e0',
-      B: '#8b7796',
-      R: '#df785c',
-      G: '#63b37a',
-      C: '#9aa3b2',
-    };
-    const c1 = map[colors[0]] || map.C;
-    const c2 = map[colors[1]] || c1;
-    const initial = (name || 'C').trim().charAt(0).toUpperCase();
-    return `<svg viewBox="0 0 40 40" class="w-full h-full" aria-hidden="true">
-      <defs>
-        <linearGradient id="cg_${hashStr(name || 'x')}" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="${c1}" stop-opacity="0.9"/>
-          <stop offset="100%" stop-color="${c2}" stop-opacity="0.9"/>
-        </linearGradient>
-      </defs>
-      <path d="M20 4 L34 9 V20 C34 28.5 27.8 34 20 37 C12.2 34 6 28.5 6 20 V9 Z" fill="url(#cg_${hashStr(name || 'x')})" stroke="currentColor" stroke-opacity="0.28" stroke-width="1.5"/>
-      <text x="20" y="25" text-anchor="middle" font-size="15" font-weight="800" fill="#1b1c1f">${esc(initial)}</text>
-    </svg>`;
+  function reignTierColor(tier: ReignTier): string {
+    if (tier === 'crisis') return 'var(--error)';
+    if (tier === 'strained') return 'var(--warning)';
+    if (tier === 'golden') return '#e5b73b';
+    return 'var(--success)';
+  }
+
+  function renderCrestAlertPip(status: ReignStatus): string {
+    if (!status.alertKind) return '';
+    if (status.alertKind === 'plot') {
+      return `<span class="crest-alert-pip crest-alert-pip-crisis" aria-hidden="true">${status.plotCount > 1 ? status.plotCount : '!'}</span>`;
+    }
+    if (status.alertKind === 'stress' || status.alertKind === 'authority') {
+      return `<span class="crest-alert-pip crest-alert-pip-crisis" aria-hidden="true">!</span>`;
+    }
+    if (status.alertKind === 'strained') {
+      return `<span class="crest-alert-pip crest-alert-pip-strained" aria-hidden="true">!</span>`;
+    }
+    return `<span class="crest-alert-pip crest-alert-pip-golden" aria-hidden="true">★</span>`;
   }
 
   const SORTED_PERM_TRAITS = [...PERM_TRAIT_POOL].sort((a, b) =>
@@ -638,6 +644,7 @@ export function mountLegacyCourt(): () => void {
     renderCenterColumn();
     renderMinionRoster();
     if (inspectedMinionId) renderMinionModal(inspectedMinionId);
+    if (castleModalOpen) renderCastleModal();
     hydrateLoadedImages();
   }
 
@@ -687,6 +694,7 @@ export function mountLegacyCourt(): () => void {
   function renderCommanderSheet(): void {
     if (!state) return;
     const cmdr = state.commander;
+    const reignStatus = computeReignStatus(state);
     const bannerEl = byId('cmdr-art-banner');
     if (bannerEl) {
       bannerEl.dataset.cardPreview = cmdr.name;
@@ -695,9 +703,20 @@ export function mountLegacyCourt(): () => void {
     }
     const avatarEl = byId('cmdr-avatar');
     if (avatarEl) {
-      avatarEl.dataset.cardPreview = cmdr.name;
-      avatarEl.style.cursor = 'help';
-      avatarEl.innerHTML = renderCrestSVG(cmdr.colors, cmdr.name);
+      delete avatarEl.dataset.cardPreview;
+      avatarEl.dataset.crestTip = 'commander';
+      avatarEl.classList.remove(
+        'crest-status-crisis',
+        'crest-status-strained',
+        'crest-status-steady',
+        'crest-status-golden',
+      );
+      avatarEl.classList.add(`crest-status-${reignStatus.tier}`);
+      avatarEl.setAttribute(
+        'aria-label',
+        `${reignStatus.houseTitle} — ${reignStatus.label}. Click to inspect Castle Wings.`,
+      );
+      avatarEl.innerHTML = `${renderCommanderCrestSVG(cmdr, reignStatus, 'sheet')}${renderCrestAlertPip(reignStatus)}`;
     }
     const pipsEl = byId('cmdr-pips');
     if (pipsEl) pipsEl.innerHTML = renderPips(cmdr.colors, cmdr.manaCost);
@@ -1850,6 +1869,163 @@ export function mountLegacyCourt(): () => void {
     }
   }
 
+  function closeCastleModal(): void {
+    castleModalOpen = false;
+    hideCardPreview();
+    hideTooltip();
+    byId('castle-modal')?.classList.add('hidden');
+  }
+
+  function openCastleModal(): void {
+    if (!state) return;
+    hideTooltip();
+    castleModalOpen = true;
+    renderCastleModal();
+    byId('castle-modal')?.classList.remove('hidden');
+  }
+
+  function renderCastleModal(): void {
+    if (!state) return;
+    const cmdr = state.commander;
+    const status = computeReignStatus(state);
+    const wings = computeCastleWings(state);
+    const tierCol = reignTierColor(status.tier);
+
+    const crestEl = byId('castle-modal-crest');
+    if (crestEl) {
+      crestEl.innerHTML = renderCommanderCrestSVG(cmdr, status, 'modal');
+    }
+    const titleEl = byId('castle-modal-title');
+    if (titleEl) titleEl.textContent = status.houseTitle;
+    const pipsEl = byId('castle-modal-pips');
+    if (pipsEl) {
+      pipsEl.innerHTML = renderPips(normalizeHeraldicColors(cmdr.colors), null);
+    }
+    const subtitleEl = byId('castle-modal-subtitle');
+    if (subtitleEl) {
+      subtitleEl.innerHTML = `${esc(status.castleFlavor)} · ${esc(status.emblem.label)} · <span class="card-ref" data-card-preview="${esc(cmdr.name)}">${esc(cmdr.name)}</span>`;
+    }
+
+    const reignEl = byId('castle-modal-reign');
+    if (reignEl) {
+      const totalActive = Math.max(1, status.activeMinions);
+      const pctAdoring = Math.round((status.adoringCount / totalActive) * 100);
+      const pctWarm = Math.round((status.warmCount / totalActive) * 100);
+      const pctNeutral = Math.round((status.neutralCount / totalActive) * 100);
+      const pctHostile = Math.max(0, 100 - pctAdoring - pctWarm - pctNeutral);
+
+      reignEl.innerHTML = `
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-[11px] uppercase tracking-wider font-semibold text-[var(--muted-foreground)]">Reign Standing</div>
+            <div class="text-sm font-bold flex items-center gap-2 mt-0.5">
+              <span class="inline-block w-2.5 h-2.5 rounded-full shrink-0" style="background:${tierCol}"></span>
+              <span style="color:${tierCol}">${esc(status.label)}</span>
+            </div>
+          </div>
+          <span class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">Turn ${state.turn}</span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)]">${esc(status.summary)}</p>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          <div class="rounded-lg bg-[var(--card)] border border-[var(--card-border)] px-2.5 py-2">
+            <div class="text-[11px] text-[var(--muted-foreground)]">Authority</div>
+            <div class="text-sm font-mono font-bold tabular-nums">${state.authority}<span class="text-[11px] font-normal text-[var(--muted-foreground)]">/100</span></div>
+          </div>
+          <div class="rounded-lg bg-[var(--card)] border border-[var(--card-border)] px-2.5 py-2">
+            <div class="text-[11px] text-[var(--muted-foreground)]">Stress</div>
+            <div class="text-sm font-mono font-bold tabular-nums">${state.stress}<span class="text-[11px] font-normal text-[var(--muted-foreground)]">/85 break</span></div>
+          </div>
+          <div class="rounded-lg bg-[var(--card)] border border-[var(--card-border)] px-2.5 py-2">
+            <div class="text-[11px] text-[var(--muted-foreground)]">Deck Mood</div>
+            <div class="text-sm font-mono font-bold tabular-nums" style="color:${status.avgOpinion >= 15 ? 'var(--success)' : status.avgOpinion <= -15 ? 'var(--error)' : 'var(--foreground)'}">${fmtSigned(status.avgOpinion)}</div>
+          </div>
+          <div class="rounded-lg bg-[var(--card)] border border-[var(--card-border)] px-2.5 py-2">
+            <div class="text-[11px] text-[var(--muted-foreground)]">Active Plots</div>
+            <div class="text-sm font-mono font-bold tabular-nums" style="color:${status.plotCount > 0 ? 'var(--error)' : 'var(--foreground)'}">${status.plotCount}</div>
+          </div>
+        </div>
+        <div class="space-y-1 pt-1">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground)]">
+            <span>Court Loyalty (${status.activeMinions} active${status.sideboardedMinions ? `, ${status.sideboardedMinions} benched` : ''})</span>
+            <span class="font-mono">
+              <span style="color:var(--success)">${status.adoringCount} adoring</span> ·
+              <span>${status.warmCount} warm</span> ·
+              <span>${status.neutralCount} neutral</span> ·
+              <span style="color:${status.hostileCount > 0 ? 'var(--error)' : 'var(--muted-foreground)'}">${status.hostileCount} hostile</span>
+            </span>
+          </div>
+          <div class="h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden flex">
+            ${status.adoringCount ? `<div style="width:${pctAdoring}%; background:var(--success)"></div>` : ''}
+            ${status.warmCount ? `<div style="width:${pctWarm}%; background:var(--chart-2)"></div>` : ''}
+            ${status.neutralCount ? `<div style="width:${pctNeutral}%; background:var(--muted-foreground); opacity:0.45"></div>` : ''}
+            ${status.hostileCount ? `<div style="width:${pctHostile}%; background:var(--error)"></div>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    const totalCards = 1 + state.minions.length + state.spells.length;
+    const totalEl = byId('castle-modal-card-total');
+    if (totalEl) totalEl.textContent = `${totalCards} tracked cards`;
+
+    const wingsEl = byId('castle-modal-wings');
+    if (wingsEl) {
+      const coreWingIds = new Set(['throne', 'court', 'library', 'treasury']);
+      const visibleWings = wings.filter((w) => w.cards.length > 0 || coreWingIds.has(w.id));
+      const emptyWings = wings.filter((w) => w.cards.length === 0 && !coreWingIds.has(w.id));
+
+      const wingCardsHtml = visibleWings
+        .map((wing) => {
+          const previewCards = wing.cards.slice(0, 8);
+          const remaining = wing.cards.length - previewCards.length;
+          const chipsHtml = previewCards.length
+            ? previewCards
+                .map((c) => {
+                  const actionAttr =
+                    c.kind === 'minion'
+                      ? `data-open-minion="${esc(c.id)}"`
+                      : c.kind === 'spell'
+                        ? `data-cast-spell="${esc(c.id)}"`
+                        : '';
+                  const tag = actionAttr ? 'button type="button"' : 'span';
+                  const closeTag = actionAttr ? 'button' : 'span';
+                  const hoverStyle = actionAttr
+                    ? 'hover:border-[var(--primary)] cursor-pointer'
+                    : 'cursor-help';
+                  return `<${tag} ${actionAttr} data-card-preview="${esc(c.name)}" class="text-[11px] px-2 py-0.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] ${hoverStyle} transition truncate max-w-full">${esc(c.name)}</${closeTag}>`;
+                })
+                .join('') +
+              (remaining > 0
+                ? `<span class="text-[11px] px-1.5 py-0.5 text-[var(--muted-foreground)] font-mono">+${remaining} more</span>`
+                : '')
+            : `<span class="text-[11px] italic text-[var(--muted-foreground)]">Currently unoccupied</span>`;
+
+          return `<div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-3 space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold flex items-center gap-1.5">
+                  <span>${wing.icon}</span>
+                  <span class="truncate">${esc(wing.name)}</span>
+                </div>
+                <div class="text-[11px] text-[var(--muted-foreground)] leading-snug mt-0.5">${esc(wing.loreRole)}</div>
+              </div>
+              <span class="text-xs font-mono font-semibold px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)] shrink-0">${wing.cards.length}</span>
+            </div>
+            <div class="flex flex-wrap gap-1 pt-1 border-t border-[var(--card-border)]">${chipsHtml}</div>
+          </div>`;
+        })
+        .join('');
+
+      const emptyNote = emptyWings.length
+        ? `<div class="sm:col-span-2 text-[11px] text-[var(--muted-foreground)] px-1">Quiet wings in this deck: ${emptyWings
+            .map((w) => `${w.icon} ${esc(w.name)}`)
+            .join(' · ')}</div>`
+        : '';
+
+      wingsEl.innerHTML = `${wingCardsHtml}${emptyNote}`;
+    }
+  }
+
   function startNewSimulation(
     nextState: GameState,
     options: { autoSave?: boolean; keepSavedFlag?: boolean } = {},
@@ -1857,6 +2033,7 @@ export function mountLegacyCourt(): () => void {
     state = nextState;
     activeTab = 'event';
     inspectedMinionId = null;
+    closeCastleModal();
     editingCommanderTraits = false;
     editingMinionTraits = false;
     commanderTraitWarning = null;
@@ -2147,6 +2324,35 @@ export function mountLegacyCourt(): () => void {
         return;
       }
 
+      const crestTarget = target?.closest<HTMLElement>('[data-crest-tip]');
+      if (crestTarget && state) {
+        const status = computeReignStatus(state);
+        const tierCol = reignTierColor(status.tier);
+        const pipsHtml = renderPips(normalizeHeraldicColors(state.commander.colors), null);
+        const html = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-bold truncate">${esc(status.houseTitle)}</span>
+            <span class="flex items-center gap-0.5 shrink-0">${pipsHtml}</span>
+          </div>
+          <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5">${esc(status.castleFlavor)} · ${esc(status.emblem.label)}</div>
+          <div class="mt-2 pt-1.5 border-t border-[var(--card-border)] space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold" style="color:${tierCol}">${esc(status.label)}</span>
+              <span class="font-mono text-[11px] text-[var(--muted-foreground)]">Mood ${fmtSigned(status.avgOpinion)}</span>
+            </div>
+            <p class="text-[11px] text-[var(--muted-foreground)] leading-snug">${esc(status.summary)}</p>
+            <div class="flex items-center justify-between gap-2 text-[11px] font-mono pt-0.5">
+              <span>Auth ${state.authority}</span>
+              <span>Stress ${state.stress}/85</span>
+              <span style="color:${status.plotCount > 0 ? 'var(--error)' : 'var(--muted-foreground)'}">${status.plotCount} plot${status.plotCount === 1 ? '' : 's'}</span>
+            </div>
+          </div>
+          <div class="mt-1.5 pt-1 border-t border-[var(--card-border)] text-[11px] text-[var(--primary)] font-medium">Click crest to inspect Castle Wings →</div>
+        `;
+        showTooltip(html, e.clientX, e.clientY);
+        return;
+      }
+
       const cardTarget = target?.closest<HTMLElement>('[data-card-preview]');
       if (cardTarget?.dataset.cardPreview) {
         showCardPreview(cardTarget.dataset.cardPreview, e.clientX, e.clientY);
@@ -2173,12 +2379,14 @@ export function mountLegacyCourt(): () => void {
       const traitTarget = target?.closest<HTMLElement>('[data-trait-tip]');
       const statTarget = target?.closest<HTMLElement>('[data-stat-tip]');
       const ptTarget = target?.closest<HTMLElement>('[data-pt-tip]');
-      if (traitTarget || statTarget || ptTarget) {
+      const crestTarget = target?.closest<HTMLElement>('[data-crest-tip]');
+      if (traitTarget || statTarget || ptTarget || crestTarget) {
         if (
           !related ||
           (!traitTarget?.contains(related) &&
             !statTarget?.contains(related) &&
-            !ptTarget?.contains(related))
+            !ptTarget?.contains(related) &&
+            !crestTarget?.contains(related))
         ) {
           hideTooltip();
         }
@@ -2217,6 +2425,8 @@ export function mountLegacyCourt(): () => void {
   byId('btn-open-import')?.addEventListener('click', openImportModal, { signal });
   byId('btn-close-import')?.addEventListener('click', closeImportModal, { signal });
   byId('btn-close-minion-modal')?.addEventListener('click', closeMinionModal, { signal });
+  byId('cmdr-avatar')?.addEventListener('click', openCastleModal, { signal });
+  byId('btn-close-castle-modal')?.addEventListener('click', closeCastleModal, { signal });
   byId('btn-back-to-paste')?.addEventListener(
     'click',
     () => {
@@ -2530,6 +2740,7 @@ Spells:
 
       const openM = target.closest<HTMLElement>('[data-open-minion]');
       if (openM?.dataset.openMinion) {
+        if (castleModalOpen) closeCastleModal();
         if (inspectedMinionId !== openM.dataset.openMinion) {
           editingMinionTraits = false;
           minionTraitWarning = null;
@@ -2597,6 +2808,7 @@ Spells:
       if (castBtn && state && castBtn.dataset.castSpell) {
         const sp = state.spells.find((s) => s.id === castBtn.dataset.castSpell);
         if (sp) {
+          if (castleModalOpen) closeCastleModal();
           drawNextSpellEvent(state, sp);
           activeTab = 'event';
           persistCurrentReign();
@@ -2646,6 +2858,7 @@ Spells:
       if (target.id === 'minion-modal') closeMinionModal();
       if (target.id === 'import-modal') closeImportModal();
       if (target.id === 'shared-chronicle-modal') closeSharedChronicleModal();
+      if (target.id === 'castle-modal') closeCastleModal();
     },
     { signal },
   );
@@ -2659,6 +2872,7 @@ Spells:
         closeMinionModal();
         closeImportModal();
         closeSharedChronicleModal();
+        closeCastleModal();
       }
     },
     { signal },

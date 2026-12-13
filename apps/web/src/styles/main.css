@@ -368,6 +368,73 @@ html.light .mana-pip-icon {
 .pt-badge:hover {
   border-color: var(--primary);
 }
+.cmdr-crest-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border);
+  background: var(--card);
+  cursor: pointer;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 180ms ease;
+}
+.cmdr-crest-btn:hover {
+  transform: translateY(-1px) scale(1.03);
+  border-color: var(--primary);
+}
+.cmdr-crest-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.cmdr-crest-btn.crest-status-golden {
+  border-color: color-mix(in srgb, #f0c451 78%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, #f0c451 22%, transparent), 0 4px 12px rgba(0,0,0,0.28);
+}
+.cmdr-crest-btn.crest-status-strained {
+  border-color: color-mix(in srgb, var(--warning) 80%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 20%, transparent), 0 4px 12px rgba(0,0,0,0.28);
+}
+.cmdr-crest-btn.crest-status-crisis {
+  border-color: var(--error);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--error) 30%, transparent), 0 4px 14px rgba(229,100,100,0.26);
+}
+.crest-alert-pip {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  border: 1.5px solid var(--card);
+  box-shadow: 0 2px 6px rgba(0,0,0,0.38);
+  pointer-events: none;
+}
+.crest-alert-pip-crisis {
+  background: var(--error);
+  color: #ffffff;
+  animation: crestPulse 1.8s ease-in-out infinite;
+}
+.crest-alert-pip-strained {
+  background: var(--warning);
+  color: #14110e;
+}
+.crest-alert-pip-golden {
+  background: #e5b73b;
+  color: #1c1506;
+}
+@keyframes crestPulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(229, 100, 100, 0.55); }
+  50% { transform: scale(1.08); box-shadow: 0 0 0 4px rgba(229, 100, 100, 0); }
+}
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
