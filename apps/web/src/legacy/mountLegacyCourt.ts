@@ -1,6 +1,8 @@
 import {
   CARD_DB,
   ICONIC_PROSE_CARDS,
+  MAX_PERMANENT_TRAITS,
+  PERM_TRAIT_POOL,
   STAT_DEFS,
   TRAITS,
   advanceTurn as engineAdvanceTurn,
@@ -14,6 +16,7 @@ import {
   deStressCommander,
   drawNextSpellEvent,
   fmtSigned,
+  getConflictingPermTrait,
   getEffectiveStats,
   hashStr,
   loadPresetDeckState,
@@ -23,6 +26,7 @@ import {
   performMinionAction as enginePerformMinionAction,
   rallyThe99,
   resolveEventChoice,
+  togglePermanentTrait,
   toggleSideboard as engineToggleSideboard,
   tryEnrichWithScryfall,
   type ChronicleTone,
@@ -94,6 +98,10 @@ export function mountLegacyCourt(): () => void {
   let minionFilter = 'all';
   let reviewFilter = 'all';
   let inspectedMinionId: string | null = null;
+  let editingCommanderTraits = false;
+  let editingMinionTraits = false;
+  let commanderTraitWarning: string | null = null;
+  let minionTraitWarning: string | null = null;
   let pendingParsedCards: ClassifiedCard[] = [];
 
   let enrichmentGeneration = 0;
@@ -443,7 +451,15 @@ export function mountLegacyCourt(): () => void {
     </svg>`;
   }
 
-  function renderTraitPill(traitId: string, turns: number | null = null): string {
+  const SORTED_PERM_TRAITS = [...PERM_TRAIT_POOL].sort((a, b) =>
+    (TRAITS[a]?.name || a).localeCompare(TRAITS[b]?.name || b),
+  );
+
+  function renderTraitPill(
+    traitId: string,
+    turns: number | null = null,
+    removableTarget: string | null = null,
+  ): string {
     const t = TRAITS[traitId];
     if (!t) return '';
     let cls = 'trait-perm';
@@ -451,7 +467,52 @@ export function mountLegacyCourt(): () => void {
       cls = t.tone === 'good' ? 'trait-temp-good' : t.tone === 'bad' ? 'trait-temp-bad' : 'trait-temp';
     }
     const timerHtml = turns !== null ? `<span class="font-mono opacity-75 ml-0.5">${turns}t</span>` : '';
+    if (removableTarget && t.kind === 'permanent') {
+      return `<button type="button" class="trait-pill ${cls} hover:border-[var(--error)]" data-trait-tip="${esc(traitId)}" data-toggle-trait="${esc(traitId)}" data-trait-target="${esc(removableTarget)}" title="Click to remove ${esc(t.name)}">${t.icon}<span>${esc(t.name)}</span><span class="opacity-65 text-[10px] ml-0.5">✕</span></button>`;
+    }
     return `<span class="trait-pill ${cls}" data-trait-tip="${esc(traitId)}">${t.icon}<span>${esc(t.name)}</span>${timerHtml}</span>`;
+  }
+
+  function renderTraitEditorHtml(
+    entity: Entity,
+    targetKey: string,
+    warning: string | null,
+  ): string {
+    const count = entity.permTraits.length;
+    const atCap = count >= MAX_PERMANENT_TRAITS;
+    const chips = SORTED_PERM_TRAITS.map((tid) => {
+      const t = TRAITS[tid];
+      if (!t) return '';
+      const isActive = entity.permTraits.includes(tid);
+      const conflictId = isActive ? null : getConflictingPermTrait(entity, tid);
+      const conflictName = conflictId ? TRAITS[conflictId]?.name ?? conflictId : null;
+      let cls = 'trait-editor-chip';
+      let badge = '';
+      let titleAttr = isActive
+        ? `Remove ${t.name}`
+        : `Add ${t.name}`;
+      if (isActive) {
+        cls += ' trait-editor-chip-active';
+        badge = '<span class="text-[10px] opacity-80">✓</span>';
+      } else if (conflictName) {
+        cls += ' trait-editor-chip-conflict';
+        badge = '<span class="text-[10px]" style="color:var(--error)">✕</span>';
+        titleAttr = `Contradicts ${conflictName}`;
+      } else if (atCap) {
+        cls += ' trait-editor-chip-capped';
+        titleAttr = `Maximum ${MAX_PERMANENT_TRAITS} permanent traits reached`;
+      }
+      return `<button type="button" class="${cls}" data-trait-tip="${esc(tid)}" data-toggle-trait="${esc(tid)}" data-trait-target="${esc(targetKey)}" title="${esc(titleAttr)}">${t.icon}<span>${esc(t.name)}</span>${badge}</button>`;
+    }).join('');
+
+    return `
+      <div class="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground)]">
+        <span>Toggle up to ${MAX_PERMANENT_TRAITS} permanent traits (hover for stats)</span>
+        <span class="font-mono font-semibold tabular-nums ${atCap ? 'text-[var(--primary)]' : ''}">${count} / ${MAX_PERMANENT_TRAITS}</span>
+      </div>
+      ${warning ? `<div class="text-[11px] px-2 py-1 rounded-md border bg-[var(--card)]" style="border-color:color-mix(in srgb, var(--error) 55%, var(--border)); color:var(--error);">⚠ ${esc(warning)}</div>` : ''}
+      <div class="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-0.5">${chips}</div>
+    `;
   }
 
   function statValueColor(val: EffectiveStat): string {
@@ -664,7 +725,29 @@ export function mountLegacyCourt(): () => void {
     }
 
     const permEl = byId('cmdr-perm-traits');
-    if (permEl) permEl.innerHTML = cmdr.permTraits.map((t) => renderTraitPill(t)).join('');
+    if (permEl) {
+      permEl.innerHTML = cmdr.permTraits.length
+        ? cmdr.permTraits
+            .map((t) => renderTraitPill(t, null, editingCommanderTraits ? 'commander' : null))
+            .join('')
+        : `<span class="text-xs text-[var(--muted-foreground)] italic">No permanent traits selected.</span>`;
+    }
+    const editCmdrBtn = byId('btn-edit-cmdr-traits');
+    if (editCmdrBtn) {
+      editCmdrBtn.textContent = editingCommanderTraits
+        ? `Done (${cmdr.permTraits.length}/${MAX_PERMANENT_TRAITS})`
+        : 'Edit Traits';
+      editCmdrBtn.style.borderColor = editingCommanderTraits ? 'var(--primary)' : 'var(--border)';
+      editCmdrBtn.style.background = editingCommanderTraits ? 'var(--primary)' : 'var(--content)';
+      editCmdrBtn.style.color = editingCommanderTraits ? 'var(--primary-foreground)' : 'var(--foreground)';
+    }
+    const cmdrEditorEl = byId('cmdr-trait-editor');
+    if (cmdrEditorEl) {
+      cmdrEditorEl.classList.toggle('hidden', !editingCommanderTraits);
+      if (editingCommanderTraits) {
+        cmdrEditorEl.innerHTML = renderTraitEditorHtml(cmdr, 'commander', commanderTraitWarning);
+      }
+    }
 
     const tempEl = byId('cmdr-temp-traits');
     if (tempEl) {
@@ -1090,9 +1173,29 @@ export function mountLegacyCourt(): () => void {
 
     const traitsEl = byId('minion-modal-traits');
     if (traitsEl) {
-      traitsEl.innerHTML =
-        m.permTraits.map((t) => renderTraitPill(t)).join('') +
-        m.tempTraits.map((t) => renderTraitPill(t.id, t.turns)).join('');
+      const permHtml = m.permTraits.length
+        ? m.permTraits
+            .map((t) => renderTraitPill(t, null, editingMinionTraits ? m.id : null))
+            .join('')
+        : `<span class="text-xs text-[var(--muted-foreground)] italic">No permanent traits</span>`;
+      const tempHtml = m.tempTraits.map((t) => renderTraitPill(t.id, t.turns)).join('');
+      traitsEl.innerHTML = permHtml + tempHtml;
+    }
+    const editMinionBtn = byId('btn-edit-minion-traits');
+    if (editMinionBtn) {
+      editMinionBtn.textContent = editingMinionTraits
+        ? `Done (${m.permTraits.length}/${MAX_PERMANENT_TRAITS})`
+        : 'Edit Traits';
+      editMinionBtn.style.borderColor = editingMinionTraits ? 'var(--primary)' : 'var(--border)';
+      editMinionBtn.style.background = editingMinionTraits ? 'var(--primary)' : 'var(--card)';
+      editMinionBtn.style.color = editingMinionTraits ? 'var(--primary-foreground)' : 'var(--foreground)';
+    }
+    const minionEditorEl = byId('minion-trait-editor');
+    if (minionEditorEl) {
+      minionEditorEl.classList.toggle('hidden', !editingMinionTraits);
+      if (editingMinionTraits) {
+        minionEditorEl.innerHTML = renderTraitEditorHtml(m, m.id, minionTraitWarning);
+      }
     }
 
     const peers = state.minions
@@ -1191,6 +1294,8 @@ export function mountLegacyCourt(): () => void {
 
   function closeMinionModal(): void {
     inspectedMinionId = null;
+    editingMinionTraits = false;
+    minionTraitWarning = null;
     hideCardPreview();
     byId('minion-modal')?.classList.add('hidden');
   }
@@ -1391,6 +1496,10 @@ export function mountLegacyCourt(): () => void {
     state = nextState;
     activeTab = 'event';
     inspectedMinionId = null;
+    editingCommanderTraits = false;
+    editingMinionTraits = false;
+    commanderTraitWarning = null;
+    minionTraitWarning = null;
     const gen = ++enrichmentGeneration;
     const needsArt =
       !nextState.commander.artUrl ||
@@ -1948,8 +2057,49 @@ Spells:
         return;
       }
 
+      if (target.closest('#btn-edit-cmdr-traits')) {
+        editingCommanderTraits = !editingCommanderTraits;
+        commanderTraitWarning = null;
+        renderCommanderSheet();
+        return;
+      }
+
+      if (target.closest('#btn-edit-minion-traits')) {
+        editingMinionTraits = !editingMinionTraits;
+        minionTraitWarning = null;
+        if (inspectedMinionId) renderMinionModal(inspectedMinionId);
+        return;
+      }
+
+      const toggleTraitBtn = target.closest<HTMLElement>('[data-toggle-trait]');
+      if (toggleTraitBtn && state && toggleTraitBtn.dataset.toggleTrait && toggleTraitBtn.dataset.traitTarget) {
+        const traitId = toggleTraitBtn.dataset.toggleTrait;
+        const targetKey = toggleTraitBtn.dataset.traitTarget;
+        const isCommanderTarget = targetKey === 'commander' || targetKey === state.commander.id;
+        const res = togglePermanentTrait(state, targetKey, traitId);
+        if (!res.ok) {
+          if (isCommanderTarget) {
+            commanderTraitWarning = res.message;
+            renderCommanderSheet();
+          } else {
+            minionTraitWarning = res.message;
+            if (inspectedMinionId) renderMinionModal(inspectedMinionId);
+          }
+          return;
+        }
+        if (isCommanderTarget) commanderTraitWarning = null;
+        else minionTraitWarning = null;
+        hideTooltip();
+        renderAll();
+        return;
+      }
+
       const openM = target.closest<HTMLElement>('[data-open-minion]');
       if (openM?.dataset.openMinion) {
+        if (inspectedMinionId !== openM.dataset.openMinion) {
+          editingMinionTraits = false;
+          minionTraitWarning = null;
+        }
         inspectedMinionId = openM.dataset.openMinion;
         renderMinionModal(inspectedMinionId);
         return;

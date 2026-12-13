@@ -248,6 +248,15 @@ export interface ActionResult {
   tone: ChronicleTone;
 }
 
+export interface ToggleTraitResult {
+  ok: boolean;
+  action?: 'added' | 'removed';
+  reason?: 'not_found' | 'invalid_trait' | 'max_reached' | 'opposite_conflict';
+  traitId: string;
+  conflictTraitId?: string;
+  message: string;
+}
+
 export interface EnrichOptions {
   apiEndpoint?: string;
   timeoutMs?: number;
