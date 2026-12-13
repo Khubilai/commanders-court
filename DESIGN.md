@@ -1,12 +1,14 @@
 # Commander's Court — Game Design & Architecture (`DESIGN.md`)
 
 ## 1. Core Fantasy & Tone
-What if your Magic: The Gathering Commander deck actually lived together in the Command Tower like a dysfunctional Crusader Kings court?
+What if your entire Magic: The Gathering Commander deck actually lived together in your **Castle** like a dysfunctional Crusader Kings court?
 
-- **You** are the **Commander** of the deck.
-- **Every Creature (Summon) card** in the 99 is a distinct character with stats, permanent personality traits, temporary conditions, friendships, rivalries, and an opinion of you from **`-100` to `+100`**.
-- **Every Non-Creature card** in the deck (Instants, Sorceries, Artifacts, Enchantments, Planeswalkers, non-basic Lands) becomes the seed for **funny, dynamic events** starring your Commander and minions.
+- **You** are the **Commander**—the Sovereign ruling from the Castle's **Throne Room** (Command Zone).
+- **Every Creature (Summon) card** in the 99 is a distinct courtier living in the Castle with stats, permanent personality traits, temporary conditions, friendships, rivalries, and an opinion of you from **`-100` to `+100`**.
+- **Every Non-Creature card** in the deck occupies its fitting castle wing (Instants & Sorceries in the **Grand Library**, Artifacts in the **Treasury**, **Armory**, or **Stables**, Enchantments as **Castle Edicts & Wards**, Lands as the **Castle Grounds**, and Planeswalkers in the **Guest Wing**) and seeds **funny, dynamic events** starring your Commander and minions.
 - **Tone**: Lighthearted, witty, character-driven, and packed with Commander table inside jokes (*"Do you pay the {1}?"*, Turn-1 *Sol Ring* jealousy, *Skullclamp* "mandatory safety helmets", *Swords to Plowshares* turnip farms, *3/3 Elk* transformations, boardwipe paranoia).
+
+> For the canonical castle geography, zone flavor, and worldbuilding design guardrails, see [`LORE.md`](./LORE.md).
 
 ---
 
