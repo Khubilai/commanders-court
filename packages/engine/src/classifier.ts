@@ -3,6 +3,8 @@ import { PERM_TRAIT_POOL, TRAITS } from './data/traits.js';
 import { capitalize, hashStr, seededPick } from './utils.js';
 import type {
   CardCategory,
+  CardFunctionTag,
+  CastleWing,
   ClassifiedCard,
   ManaColor,
   ScryfallCardData,
@@ -175,6 +177,176 @@ export function buildProceduralStatsAndTraits(
   return { stats, traits: traits.slice(0, 3) };
 }
 
+const EQUIPMENT_NAME_RX =
+  /\b(greaves|boots|skullclamp|clamp|sword of|cloak|plate|armor|helm|jitte|spear|cleave|hammer|whip|bow of|whisper\s*silk|shadowspear|mithril coat|embercleave|blackblade|helm of the host|boots of)\b/i;
+
+const VEHICLE_NAME_RX =
+  /\b(copter|chariot|barge|skiff|cruiser|parhelion|heart of kiran|skysovereign|shorikai|weatherlight|unlicensed hearse|reckoner bankbuster|esika's chariot|nautiloid ship)\b/i;
+
+export function resolveCastleWing(
+  cat: CardCategory,
+  types = '',
+  options: { isCommander?: boolean; name?: string; sectionHint?: string | null } = {},
+): CastleWing {
+  if (options.sectionHint && /maybe/i.test(options.sectionHint)) {
+    return 'maybe_castle';
+  }
+  if (options.isCommander && cat === 'creature') {
+    return 'throne_room';
+  }
+  if (cat === 'creature') return 'great_hall';
+  if (cat === 'instant' || cat === 'sorcery') return 'library';
+  if (cat === 'enchantment') return 'sanctum';
+  if (cat === 'planeswalker') return 'guest_wing';
+  if (cat === 'land') return 'grounds';
+  if (cat === 'artifact') {
+    const tl = types || '';
+    const nm = options.name || '';
+    if (/\bequipment\b/i.test(tl) || EQUIPMENT_NAME_RX.test(nm)) return 'armory';
+    if (/\bvehicle\b/i.test(tl) || VEHICLE_NAME_RX.test(nm)) return 'stables';
+    return 'treasury';
+  }
+  return 'library';
+}
+
+export function deriveCardFunctionTags(
+  name: string,
+  cat: CardCategory,
+  types = '',
+  oracleText = '',
+): CardFunctionTag[] {
+  const tags = new Set<CardFunctionTag>();
+  const nm = (name || '').toLowerCase();
+  const tl = (types || '').toLowerCase();
+  const ox = (oracleText || '').toLowerCase();
+
+  if (cat === 'planeswalker' || tl.includes('planeswalker')) {
+    tags.add('planeswalker');
+  }
+  if (cat === 'land' || tl.includes('land')) {
+    const isBasic =
+      tl.includes('basic') ||
+      /^(plains|island|swamp|mountain|forest|wastes)$/i.test(nm.trim());
+    if (!isBasic) tags.add('utility_land');
+  }
+  if (tl.includes('equipment') || (cat === 'artifact' && EQUIPMENT_NAME_RX.test(nm))) {
+    tags.add('equipment');
+  }
+  if (tl.includes('vehicle') || (cat === 'artifact' && VEHICLE_NAME_RX.test(nm))) {
+    tags.add('vehicle');
+  }
+  if (tl.includes('aura') || tl.includes('curse') || /\b(curse of|imprisoned in|darksteel mutation|kenrith's transformation)\b/i.test(nm)) {
+    tags.add('aura_curse');
+  }
+  if (tl.includes('saga') || /\bsaga\b/i.test(nm)) {
+    tags.add('saga');
+  }
+
+  // Mana rocks
+  if (
+    cat === 'artifact' &&
+    !tags.has('equipment') &&
+    !tags.has('vehicle') &&
+    (/(add \{|add one mana|add two mana|add three mana)/i.test(ox) ||
+      /\b(sol ring|signet|talisman|mox|mana crypt|mana vault|chrome mox|jeweled lotus|lotus petal|fellwar stone|mind stone|thought vessel|commander's sphere|thran dynamo|gilded lotus|basalt monolith|grim monolith|worn powerstone|relic of|medallion|diamond|lantern|ornithopter of paradise)\b/i.test(nm))
+  ) {
+    tags.add('mana_rock');
+  }
+
+  // Treasure
+  if (
+    /\btreasure token/i.test(ox) ||
+    /\b(smothering tithe|dockside|treasure|plunderer|revel in riches|big score|unexpected windfall|deadly dispute|black market connections|monologue tax|goldspan|bootleggers' stash)\b/i.test(nm)
+  ) {
+    tags.add('treasure');
+  }
+
+  // Ramp
+  if (
+    tags.has('mana_rock') ||
+    /search your library for (?:a |up to two |up to three )?(?:basic )?(?:forest|plains|island|swamp|mountain|land) card/i.test(ox) ||
+    /you may play an additional land/i.test(ox) ||
+    /\b(cultivate|kodama's reach|rampant growth|farseek|nature's lore|three visits|skyshroud claim|harrow|crop rotation|exploration|burgeoning|brightstone ritual|dark ritual|cabal ritual|jeska's will|smothering tithe|seething song|wild growth|utopia sprawl)\b/i.test(nm)
+  ) {
+    tags.add('ramp');
+  }
+
+  // Card draw
+  if (
+    /\bdraw (?:a |two |three |four |x |\d+ )?cards?\b/i.test(ox) ||
+    /\b(rhystic study|mystic remora|sylvan library|skullclamp|brainstorm|ponder|preordain|necropotence|phyrexian arena|black market connections|village rites|deadly dispute|harmonize|read the bones|sign in blood|night's whisper|windfall|wheel of fortune|fact or fiction|blue sun's zenith|trouble in pairs|esper sentinel)\b/i.test(nm)
+  ) {
+    tags.add('card_draw');
+  }
+
+  // Boardwipes (checked alongside removal)
+  if (
+    /\b(destroy all|exile all|return all .* to their owners' hands|all creatures get -|deals \d+ damage to each creature)\b/i.test(ox) ||
+    /\b(blasphemous act|wrath of god|damnation|farewell|toxic deluge|cyclonic rift|supreme verdict|austere command|cleansing nova|merciless eviction|vanquish the horde|vandalblast|evacuation|living death|plague wind|day of judgment|chain reaction|earthquake|crippling fear)\b/i.test(nm)
+  ) {
+    tags.add('boardwipe');
+  }
+
+  // Single-target removal
+  if (
+    /\b(destroy target|exile target|target creature gets -|deals \d+ damage to (?:any |target )|transform target)\b/i.test(ox) ||
+    /\b(swords to plowshares|path to exile|beast within|generous gift|chaos warp|assassin's trophy|deadly rollick|anguished unmaking|despark|terminate|murder|doom blade|feast of blood|pongify|rapid hybridization|reality shift|resculpt|abrade|nature's claim|krosan grip|vindicate|lightning bolt|fatal push|oko, thief of crowns)\b/i.test(nm)
+  ) {
+    tags.add('removal');
+  }
+
+  // Counterspells
+  if (
+    /\bcounter target\b/i.test(ox) ||
+    /\b(counterspell|fierce guardianship|arcane denial|swan song|negate|mana drain|force of will|force of negation|dovin's veto|an offer you can't refuse|pact of negation|dispel|counterflux|disallow|deflecting swat)\b/i.test(nm)
+  ) {
+    tags.add('counterspell');
+  }
+
+  // Tutors
+  if (
+    (/search your library for a card/i.test(ox) && !/basic land/i.test(ox)) ||
+    /\b(demonic tutor|vampiric tutor|worldly tutor|enlightened tutor|mystical tutor|diabolic intent|grim tutor|imperial seal|gamble|chord of calling|finale of devastation|idyllic tutor|fabricate|entomb|buried alive)\b/i.test(nm)
+  ) {
+    tags.add('tutor');
+  }
+
+  // Tokens
+  if (
+    /\bcreate (?:a |an |two |three |x |\d+ )?.*token/i.test(ox) ||
+    /twice that many of those tokens/i.test(ox) ||
+    /\b(doubling season|parallel lives|anointed procession|chatterstorm|krenko's command|bitterblossom|smothering tithe|mondrak|ojer taq|impact tremors|shared animosity|dragon fodder|hordeling outburst|empty the warrens|white sun's twilight)\b/i.test(nm)
+  ) {
+    tags.add('tokens');
+  }
+
+  // Reanimate
+  if (
+    /return target creature card from .* graveyard to the battlefield/i.test(ox) ||
+    /\b(reanimate|animate dead|necromancy|exhume|victimize|dread return|living death|rise of the dark realms|unburial rites|patriarch's bidding|dance of the dead)\b/i.test(nm)
+  ) {
+    tags.add('reanimate');
+  }
+
+  // Tax / Stax
+  if (
+    /(unless .* pays \{|spells your opponents cast cost \{|can't cast more than one|creatures can't attack you unless)/i.test(ox) ||
+    /\b(rhystic study|mystic remora|smothering tithe|propaganda|ghostly prison|drannith magistrate|rule of law|stony silence|rest in peace|winter orb|static orb|grand arbiter|authority of the consuls|blind obedience|aura of silence|smokestack|collector ouphe)\b/i.test(nm)
+  ) {
+    tags.add('tax_stax');
+  }
+
+  // Sacrifice
+  if (
+    /\bsacrifices? (?:a |another )?creature/i.test(ox) ||
+    /\b(skullclamp|goblin bombardment|ashnod's altar|phyrexian altar|altar of dementia|village rites|deadly dispute|grave pact|dictate of erebos|butcher of malakir|viscera seer|carrion feeder|woe strider|yawgmoth)\b/i.test(nm)
+  ) {
+    tags.add('sacrifice');
+  }
+
+  return [...tags];
+}
+
 export function classifyCard(
   rawName: string,
   sectionHint: string | null = null,
@@ -217,6 +389,7 @@ export function classifyCard(
     const rawToughness = scryfallData.toughness ?? scryfallData.card_faces?.[0]?.toughness ?? null;
     const parsedPower = parsePTValue(rawPower);
     const parsedToughness = parsePTValue(rawToughness);
+    const oracleText = scryfallData.oracle_text || scryfallData.card_faces?.[0]?.oracle_text || '';
     const base = CARD_DB[key];
     const generated = buildProceduralStatsAndTraits(
       cleanName,
@@ -224,17 +397,27 @@ export function classifyCard(
       colors,
       rawPower,
       rawToughness,
-      scryfallData.oracle_text || scryfallData.card_faces?.[0]?.oracle_text || '',
+      oracleText,
     );
     const scryfallStats: Stats | null =
       parsedPower !== null && parsedToughness !== null
         ? { power: Math.max(0, parsedPower), toughness: Math.max(0, parsedToughness) }
         : null;
+    const resolvedName = scryfallData.name || cleanName;
+    const resolvedTypes = fullTl || (cat === 'creature' ? 'Creature' : capitalize(cat));
+    const isCommanderHint = !!sectionHint && /commander/i.test(sectionHint);
+    const wing = resolveCastleWing(cat, resolvedTypes, {
+      isCommander: isCommanderHint,
+      name: resolvedName,
+      sectionHint,
+    });
+    const functionTags = deriveCardFunctionTags(resolvedName, cat, resolvedTypes, oracleText);
+
     return {
-      name: scryfallData.name || cleanName,
+      name: resolvedName,
       cat,
       colors,
-      types: fullTl || (cat === 'creature' ? 'Creature' : capitalize(cat)),
+      types: resolvedTypes,
       cmdr: frontTl.includes('legendary') && frontTl.includes('creature'),
       artUrl,
       imageUrl,
@@ -243,12 +426,25 @@ export function classifyCard(
       printedPower: cat === 'creature' ? (rawPower ?? base?.printedPower ?? null) : null,
       printedToughness: cat === 'creature' ? (rawToughness ?? base?.printedToughness ?? null) : null,
       traits: cat === 'creature' ? (base?.traits ? [...base.traits] : generated.traits) : null,
+      wing,
+      functionTags,
     };
   }
 
   // 2. Check handcrafted DB
   if (CARD_DB[key]) {
     const entry = CARD_DB[key];
+    const isCommanderHint = !!sectionHint && /commander/i.test(sectionHint);
+    const wing =
+      entry.wing ??
+      resolveCastleWing(entry.cat, entry.types, {
+        isCommander: isCommanderHint,
+        name: cleanName,
+        sectionHint,
+      });
+    const functionTags =
+      entry.functionTags ?? deriveCardFunctionTags(cleanName, entry.cat, entry.types);
+
     return {
       name: cleanName,
       cat: entry.cat,
@@ -262,6 +458,8 @@ export function classifyCard(
       printedPower: entry.cat === 'creature' ? (entry.printedPower ?? null) : null,
       printedToughness: entry.cat === 'creature' ? (entry.printedToughness ?? null) : null,
       traits: entry.cat === 'creature' && entry.traits ? [...entry.traits] : null,
+      wing,
+      functionTags,
     };
   }
 
@@ -321,6 +519,14 @@ export function classifyCard(
       : capitalize(cat);
 
   const generated = buildProceduralStatsAndTraits(cleanName, types, colors, null, null, '', suggestedTraits);
+  const isCommanderHint = !!sectionHint && /commander/i.test(sectionHint);
+  const wing = resolveCastleWing(cat, types, {
+    isCommander: isCommanderHint,
+    name: cleanName,
+    sectionHint,
+  });
+  const functionTags = deriveCardFunctionTags(cleanName, cat, types);
+
   return {
     name: cleanName,
     cat,
@@ -332,5 +538,7 @@ export function classifyCard(
     manaCost: null,
     stats: cat === 'creature' ? generated.stats : null,
     traits: cat === 'creature' ? generated.traits : null,
+    wing,
+    functionTags,
   };
 }

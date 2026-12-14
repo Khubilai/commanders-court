@@ -11,6 +11,62 @@ export type CardCategory =
   | 'planeswalker'
   | 'land';
 
+export type CastleWing =
+  | 'throne_room'
+  | 'great_hall'
+  | 'library'
+  | 'treasury'
+  | 'armory'
+  | 'stables'
+  | 'sanctum'
+  | 'grounds'
+  | 'guest_wing'
+  | 'maybe_castle'
+  | 'dungeons'
+  | 'crypts';
+
+export interface CastleWingMeta {
+  id: CastleWing;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  loreRole: string;
+}
+
+export type CardFunctionTag =
+  | 'equipment'
+  | 'vehicle'
+  | 'mana_rock'
+  | 'treasure'
+  | 'ramp'
+  | 'card_draw'
+  | 'removal'
+  | 'boardwipe'
+  | 'counterspell'
+  | 'tutor'
+  | 'tokens'
+  | 'reanimate'
+  | 'tax_stax'
+  | 'aura_curse'
+  | 'saga'
+  | 'sacrifice'
+  | 'planeswalker'
+  | 'utility_land';
+
+export type EventSource = 'spell' | 'creature' | 'court' | 'crisis' | 'followup';
+
+export type CastleFlagValue = boolean | string | number;
+
+export interface PendingFollowUp {
+  id: string;
+  eventId: string;
+  dueTurn: number;
+  spellId?: string;
+  m1Id?: string;
+  m2Id?: string;
+  payload?: Record<string, CastleFlagValue>;
+}
+
 export type CourtRole = 'lieutenant' | 'jester' | 'clamp_volunteer' | null;
 
 export type MinionActionType = 'banter' | 'bribe' | 'spar' | 'scheme';
@@ -83,6 +139,8 @@ export interface CardDbEntry {
   printedPower?: string | null;
   printedToughness?: string | null;
   traits?: string[];
+  wing?: CastleWing;
+  functionTags?: CardFunctionTag[];
 }
 
 export interface ClassifiedCard {
@@ -100,6 +158,8 @@ export interface ClassifiedCard {
   printedPower?: string | null;
   printedToughness?: string | null;
   traits: string[] | null;
+  wing?: CastleWing;
+  functionTags?: CardFunctionTag[];
 }
 
 export interface ScryfallImageUris {
@@ -161,6 +221,18 @@ export interface SpellCard {
   imageUrl?: string | null;
   manaCost?: string | null;
   timesCast: number;
+  wing?: CastleWing;
+  functionTags?: CardFunctionTag[];
+}
+
+export interface EventFeaturedCard {
+  name: string;
+  cat: CardCategory;
+  colors: ManaColor[];
+  types: string;
+  artUrl: string | null;
+  imageUrl?: string | null;
+  manaCost?: string | null;
 }
 
 export interface Plot {
@@ -185,13 +257,43 @@ export interface EventChoice {
   run: () => string;
 }
 
-export interface SpellEvent {
+export interface CourtEvent {
+  id: string;
+  wing: CastleWing;
+  source: EventSource;
+  featuredCard: EventFeaturedCard;
   spell: SpellCard;
   m1: Entity | undefined;
   m2: Entity | undefined;
   headline: string;
   body: string;
   choices: EventChoice[];
+}
+
+export type SpellEvent = CourtEvent;
+
+export interface EventBuildContext {
+  state: GameState;
+  spell?: SpellCard;
+  m1?: Entity;
+  m2?: Entity;
+  followUp?: PendingFollowUp;
+}
+
+export interface EventDefinition {
+  id: string;
+  wing: CastleWing;
+  source: EventSource;
+  cooldown: number;
+  baseWeight: number;
+  spellNames?: string[];
+  requiredCategories?: CardCategory[];
+  requiredTags?: CardFunctionTag[];
+  requiredFlags?: string[];
+  isFollowUpOnly?: boolean;
+  canTrigger?: (ctx: EventBuildContext) => boolean;
+  weight?: (ctx: EventBuildContext) => number;
+  build: (ctx: EventBuildContext) => CourtEvent;
 }
 
 export interface MilestoneInfo {
@@ -210,13 +312,17 @@ export interface GameState {
   commander: Entity;
   minions: Entity[];
   spells: SpellCard[];
-  currentEvent: SpellEvent | null;
+  currentEvent: CourtEvent | null;
   eventResolved: boolean;
   eventOutcomeText: string;
   plots: Plot[];
   pairMods: Record<string, number>;
   chronicle: ChronicleEntry[];
   milestoneShown: string | null;
+  eventHistory: Record<string, number>;
+  castleFlags: Record<string, CastleFlagValue>;
+  itemCustody: Record<string, string>;
+  pendingFollowUps: PendingFollowUp[];
 }
 
 export interface OpinionBreakdownItem {

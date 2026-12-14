@@ -1,5 +1,6 @@
 import {
   CARD_DB,
+  CASTLE_WINGS,
   ICONIC_PROSE_CARDS,
   MAX_PERMANENT_TRAITS,
   PERM_TRAIT_POOL,
@@ -945,15 +946,28 @@ export function mountLegacyCourt(): () => void {
       </div>`;
     }
 
+    const featured = ev.featuredCard ?? ev.spell;
+    const wingMeta = CASTLE_WINGS[ev.wing] ?? CASTLE_WINGS.library;
+    const sourceBadgeText =
+      ev.source === 'followup'
+        ? 'Follow-Up Event'
+        : `${capitalize(featured.cat || 'Spell')} Event`;
+
     container.innerHTML = `
-      <div class="art-frame h-32 sm:h-36 w-full border-b border-[var(--card-border)] cursor-help" data-card-preview="${esc(ev.spell.name)}">
-        ${renderCardArtInner(ev.spell, 'event')}
+      <div class="art-frame h-32 sm:h-36 w-full border-b border-[var(--card-border)] cursor-help" data-card-preview="${esc(featured.name)}">
+        ${renderCardArtInner(featured, 'event')}
+        <div class="absolute top-2.5 left-4 z-10 flex items-center gap-1.5">
+          <span class="wing-badge" title="${esc(wingMeta.loreRole)}">
+            <span aria-hidden="true">${wingMeta.icon}</span>
+            <span>${esc(wingMeta.label)}</span>
+          </span>
+        </div>
         <div class="absolute inset-x-0 bottom-0 z-10 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(capitalize(ev.spell.cat || 'Spell'))} Event</span>
-            <span class="text-xs font-semibold truncate px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(ev.spell.name)}</span>
+            <span class="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(sourceBadgeText)}</span>
+            <span class="text-xs font-semibold truncate px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(featured.name)}</span>
           </div>
-          <div class="flex items-center gap-1">${renderPips(ev.spell.colors, ev.spell.manaCost ?? null)}</div>
+          <div class="flex items-center gap-1">${renderPips(featured.colors, featured.manaCost ?? null)}</div>
         </div>
       </div>
       <div class="p-5 space-y-4">
@@ -1503,6 +1517,7 @@ export function mountLegacyCourt(): () => void {
           for (const m of targetState.minions) applyCardArt(m);
           for (const s of targetState.spells) applyCardArt(s);
           if (targetState.currentEvent?.spell) applyCardArt(targetState.currentEvent.spell);
+          if (targetState.currentEvent?.featuredCard) applyCardArt(targetState.currentEvent.featuredCard);
         }
       }
 
@@ -1519,7 +1534,7 @@ export function mountLegacyCourt(): () => void {
         };
 
         addName(targetState.commander.name);
-        addName(targetState.currentEvent?.spell?.name);
+        addName(targetState.currentEvent?.featuredCard?.name ?? targetState.currentEvent?.spell?.name);
         for (const m of targetState.minions) addName(m.name);
         for (const s of targetState.spells) addName(s.name);
 
