@@ -921,7 +921,7 @@ export function mountLegacyCourt(): () => void {
                   ? `<span class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--secondary)]" style="color:var(--success)">${delta} Stress</span>`
                   : '';
             const specialBadge = ch.special
-              ? `<span class="text-xs font-semibold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">★ ${esc(ch.special)}</span>`
+              ? `<span class="text-xs font-semibold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] inline-flex items-center gap-1">★ ${renderInlineManaInEscaped(esc(ch.special))}</span>`
               : '';
             return `<button type="button" data-choice-idx="${idx}" class="choice-btn ${ch.special ? 'choice-special' : ''}">
               <div class="flex flex-wrap items-center justify-between gap-2">

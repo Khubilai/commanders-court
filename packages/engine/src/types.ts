@@ -290,6 +290,7 @@ export interface EventDefinition {
   requiredCategories?: CardCategory[];
   requiredTags?: CardFunctionTag[];
   requiredFlags?: string[];
+  requiredWing?: CastleWing;
   isFollowUpOnly?: boolean;
   canTrigger?: (ctx: EventBuildContext) => boolean;
   weight?: (ctx: EventBuildContext) => number;
