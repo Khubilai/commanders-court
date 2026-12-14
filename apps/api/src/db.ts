@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ChronicleEntry, ScryfallCardData } from '@commanders-court/engine';
+import type { ChronicleEntry, ClassifiedCard, SavedDeck, ScryfallCardData } from '@commanders-court/engine';
 
 export interface SavedCampaignSummary {
   id: string;
@@ -80,6 +80,15 @@ export class CourtDatabase {
         turns INTEGER NOT NULL,
         entries_json TEXT NOT NULL,
         created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS decks (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        commander_name TEXT NOT NULL,
+        deck_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
     `);
   }
@@ -302,8 +311,132 @@ export class CourtDatabase {
     };
   }
 
-  getStats(): { cachedCards: number; savedCampaigns: number; sharedChronicles: number } {
-    const count = (table: 'card_cache' | 'campaigns' | 'chronicles'): number => {
+  listDecks(limit = 50): SavedDeck[] {
+    const stmt = this.db.prepare(
+      'SELECT id, name, commander_name, deck_json, created_at, updated_at FROM decks ORDER BY updated_at DESC LIMIT ?',
+    );
+    const rows = stmt.all(limit) as Array<{
+      id: string;
+      name: string;
+      commander_name: string;
+      deck_json: string;
+      created_at: string;
+      updated_at: string;
+    }>;
+    const result: SavedDeck[] = [];
+    for (const r of rows) {
+      try {
+        const parsed = JSON.parse(r.deck_json) as {
+          commander: ClassifiedCard;
+          creatures: ClassifiedCard[];
+          spells: ClassifiedCard[];
+        };
+        if (!parsed?.commander?.name) continue;
+        result.push({
+          id: r.id,
+          name: r.name,
+          commander: parsed.commander,
+          creatures: Array.isArray(parsed.creatures) ? parsed.creatures : [],
+          spells: Array.isArray(parsed.spells) ? parsed.spells : [],
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        });
+      } catch {
+        // Ignore malformed deck rows
+      }
+    }
+    return result;
+  }
+
+  saveDeck(input: {
+    id: string;
+    name: string;
+    commander: ClassifiedCard;
+    creatures: ClassifiedCard[];
+    spells: ClassifiedCard[];
+  }): SavedDeck {
+    const now = new Date().toISOString();
+    const existing = this.db
+      .prepare('SELECT created_at FROM decks WHERE id = ?')
+      .get(input.id) as { created_at: string } | undefined;
+    const createdAt = existing?.created_at ?? now;
+    const payload = JSON.stringify({
+      commander: input.commander,
+      creatures: input.creatures,
+      spells: input.spells,
+    });
+
+    this.db
+      .prepare(
+        `INSERT INTO decks (id, name, commander_name, deck_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           commander_name = excluded.commander_name,
+           deck_json = excluded.deck_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(input.id, input.name, input.commander.name, payload, createdAt, now);
+
+    return {
+      id: input.id,
+      name: input.name,
+      commander: input.commander,
+      creatures: input.creatures,
+      spells: input.spells,
+      createdAt,
+      updatedAt: now,
+    };
+  }
+
+  getDeck(id: string): SavedDeck | null {
+    const row = this.db
+      .prepare(
+        'SELECT id, name, commander_name, deck_json, created_at, updated_at FROM decks WHERE id = ?',
+      )
+      .get(id) as
+      | {
+          id: string;
+          name: string;
+          commander_name: string;
+          deck_json: string;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.deck_json) as {
+        commander: ClassifiedCard;
+        creatures: ClassifiedCard[];
+        spells: ClassifiedCard[];
+      };
+      return {
+        id: row.id,
+        name: row.name,
+        commander: parsed.commander,
+        creatures: Array.isArray(parsed.creatures) ? parsed.creatures : [],
+        spells: Array.isArray(parsed.spells) ? parsed.spells : [],
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  deleteDeck(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM decks WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  getStats(): {
+    cachedCards: number;
+    savedCampaigns: number;
+    sharedChronicles: number;
+    savedDecks: number;
+  } {
+    const count = (table: 'card_cache' | 'campaigns' | 'chronicles' | 'decks'): number => {
       const row = this.db.prepare(`SELECT COUNT(*) AS cnt FROM ${table}`).get() as { cnt: number };
       return Number(row?.cnt ?? 0);
     };
@@ -311,6 +444,7 @@ export class CourtDatabase {
       cachedCards: count('card_cache'),
       savedCampaigns: count('campaigns'),
       sharedChronicles: count('chronicles'),
+      savedDecks: count('decks'),
     };
   }
 
