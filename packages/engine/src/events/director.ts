@@ -8,16 +8,19 @@ import type {
   SpellCard,
 } from '../types.js';
 import { ARCHETYPE_EVENTS } from './archetypes.js';
+import { getSpellWing } from './helpers.js';
 import { ARMORY_SIGNATURE_EVENTS } from './signatures/armory.js';
 import { LIBRARY_SIGNATURE_EVENTS } from './signatures/library.js';
 import { SANCTUM_SIGNATURE_EVENTS } from './signatures/sanctum.js';
 import { TREASURY_SIGNATURE_EVENTS } from './signatures/treasury.js';
+import { WING_PACK_EVENTS } from './wings/index.js';
 
 export const DEFAULT_EVENT_REGISTRY: EventDefinition[] = [
   ...TREASURY_SIGNATURE_EVENTS,
   ...ARMORY_SIGNATURE_EVENTS,
   ...LIBRARY_SIGNATURE_EVENTS,
   ...SANCTUM_SIGNATURE_EVENTS,
+  ...WING_PACK_EVENTS,
   ...ARCHETYPE_EVENTS,
 ];
 
@@ -48,62 +51,106 @@ function matchesFlags(state: GameState, def: EventDefinition): boolean {
   return def.requiredFlags.every((flag) => Boolean(state.castleFlags?.[flag]));
 }
 
-function matchesSpell(state: GameState, spell: SpellCard, def: EventDefinition): { matched: boolean; isSignature: boolean } {
-  if (def.isFollowUpOnly) return { matched: false, isSignature: false };
-  if (!matchesFlags(state, def)) return { matched: false, isSignature: false };
+interface SpellMatchResult {
+  matched: boolean;
+  /** Specificity tier: 4 = signature spellName, 3 = tag/maybe_castle match, 2 = wing match, 1 = category fallback */
+  tier: number;
+}
+
+function matchesSpell(state: GameState, spell: SpellCard, def: EventDefinition): SpellMatchResult {
+  if (def.isFollowUpOnly) return { matched: false, tier: 0 };
+  if (!matchesFlags(state, def)) return { matched: false, tier: 0 };
+
+  const spellWing = getSpellWing(spell);
+
+  // Cards visiting from The Maybe Castle only trigger Maybe Castle audition events
+  if (spellWing === 'maybe_castle' && def.requiredWing !== 'maybe_castle') {
+    return { matched: false, tier: 0 };
+  }
+  if (def.requiredWing && def.requiredWing !== spellWing) {
+    return { matched: false, tier: 0 };
+  }
 
   const spellKey = spell.name.trim().toLowerCase();
   const spellNameHit = !!def.spellNames?.some((n) => n.toLowerCase() === spellKey);
-  const categoryHit = !!def.requiredCategories?.includes(spell.cat);
+  const categoryHit = !def.requiredCategories || def.requiredCategories.includes(spell.cat);
   const tags = spell.functionTags || [];
-  const tagHit = !!def.requiredTags?.some((t) => tags.includes(t));
+  const tagHit = !def.requiredTags || def.requiredTags.some((t) => tags.includes(t));
 
   let matched = false;
   if (def.spellNames && def.requiredCategories) {
     matched = spellNameHit || categoryHit;
   } else if (def.spellNames) {
     matched = spellNameHit;
-  } else if (def.requiredTags && def.requiredCategories) {
+  } else if (def.requiredTags || def.requiredCategories || def.requiredWing) {
     matched = categoryHit && tagHit;
-  } else if (def.requiredTags) {
-    matched = tagHit;
-  } else if (def.requiredCategories) {
-    matched = categoryHit;
   }
 
-  if (!matched) return { matched: false, isSignature: false };
+  if (!matched) return { matched: false, tier: 0 };
 
   if (def.canTrigger && !def.canTrigger({ state, spell })) {
-    return { matched: false, isSignature: false };
+    return { matched: false, tier: 0 };
   }
 
-  return { matched: true, isSignature: spellNameHit || (!!def.spellNames && matched) };
+  let tier = 1;
+  if (spellNameHit || (!!def.spellNames && matched)) {
+    tier = 4;
+  } else if (def.requiredWing === 'maybe_castle' || (def.requiredTags && def.requiredTags.length > 0)) {
+    tier = 3;
+  } else if (def.requiredWing) {
+    tier = 2;
+  }
+
+  return { matched: true, tier };
+}
+
+function pickDefinitionFromTier(
+  state: GameState,
+  pool: EventDefinition[],
+  rng?: () => number,
+): EventDefinition {
+  const offCooldown = pool.filter((d) => !isEventOnCooldown(state, d));
+  const candidates = offCooldown.length > 0 ? offCooldown : pool;
+  if (candidates.length === 1) return candidates[0];
+
+  // Prefer unseen definitions first so players experience variety before repeats
+  const unseen = candidates.filter((d) => state.eventHistory?.[d.id] === undefined);
+  const effective = unseen.length > 0 ? unseen : candidates;
+  if (effective.length === 1) return effective[0];
+
+  const rollFn = rng ?? Math.random;
+  const total = effective.reduce((sum, d) => sum + Math.max(0.1, d.baseWeight), 0);
+  let roll = rollFn() * total;
+  for (const def of effective) {
+    roll -= Math.max(0.1, def.baseWeight);
+    if (roll <= 0) return def;
+  }
+  return effective[effective.length - 1];
 }
 
 export function selectDefinitionForSpell(
   state: GameState,
   spell: SpellCard,
   registry: EventDefinition[] = getEventRegistry(),
+  rng?: () => number,
 ): EventDefinition {
-  const sigMatches: EventDefinition[] = [];
-  const otherMatches: EventDefinition[] = [];
+  let bestTier = 0;
+  let bestPool: EventDefinition[] = [];
 
   for (const def of registry) {
     const res = matchesSpell(state, spell, def);
     if (!res.matched) continue;
-    if (res.isSignature) sigMatches.push(def);
-    else otherMatches.push(def);
+    if (res.tier > bestTier) {
+      bestTier = res.tier;
+      bestPool = [def];
+    } else if (res.tier === bestTier) {
+      bestPool.push(def);
+    }
   }
 
-  const pickBest = (pool: EventDefinition[]): EventDefinition | null => {
-    if (pool.length === 0) return null;
-    const offCooldown = pool.filter((d) => !isEventOnCooldown(state, d));
-    const candidates = offCooldown.length > 0 ? offCooldown : pool;
-    return candidates[0];
-  };
-
-  const chosen = pickBest(sigMatches) ?? pickBest(otherMatches);
-  if (chosen) return chosen;
+  if (bestPool.length > 0) {
+    return pickDefinitionFromTier(state, bestPool, rng);
+  }
 
   // Guaranteed fallback to sorcery archetype
   return (
@@ -117,8 +164,9 @@ export function buildSpellEvent(
   state: GameState,
   spell: SpellCard,
   registry: EventDefinition[] = getEventRegistry(),
+  rng?: () => number,
 ): CourtEvent {
-  const def = selectDefinitionForSpell(state, spell, registry);
+  const def = selectDefinitionForSpell(state, spell, registry, rng);
   return def.build({ state, spell });
 }
 
@@ -202,7 +250,7 @@ export function directNextEvent(
   if (options.specificSpell) {
     const spell = options.specificSpell;
     spell.timesCast += 1;
-    const def = selectDefinitionForSpell(state, spell, registry);
+    const def = selectDefinitionForSpell(state, spell, registry, rng);
     const ev = def.build({ state, spell });
     state.eventHistory[ev.id] = state.turn;
     return ev;
@@ -227,7 +275,7 @@ export function directNextEvent(
   const highDrama = state.stress >= 50 || hostileCount >= 2 || state.plots.length > 0;
 
   const candidates: WeightedCandidate[] = state.spells.map((spell) => {
-    const def = selectDefinitionForSpell(state, spell, registry);
+    const def = selectDefinitionForSpell(state, spell, registry, rng);
     const onCooldown = isEventOnCooldown(state, def);
 
     let weight = def.baseWeight;

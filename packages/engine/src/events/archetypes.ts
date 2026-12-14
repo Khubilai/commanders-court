@@ -2,9 +2,9 @@ import { addMemory, addTempTrait } from '../mutations.js';
 import { getEffectiveStats } from '../opinion.js';
 import { clamp } from '../utils.js';
 import type { EventChoice, EventDefinition } from '../types.js';
+import { injectCommanderBonusChoice } from './bonusChoices.js';
 import {
   getSpellWing,
-  injectCommanderBonusChoice,
   makeFeaturedCardFromSpell,
   resolveEventCast,
   stressDeltaFor,
@@ -82,7 +82,7 @@ export const ARCHETYPE_EVENTS: EventDefinition[] = [
         m2,
         headline: `Sudden Stack Crisis: ${spell.name}!`,
         body: `Out of nowhere, ${spell.name} flashes onto the stack mid-breakfast! ${m1Name} drops their toast in slow motion while ${m2Name} yells, "IN RESPONSE, I DO SOMETHING EQUALLY ILL-ADVISED!" All eyes snap to you for priority.`,
-        choices: injectCommanderBonusChoice(state, spell, choices),
+        choices: injectCommanderBonusChoice(state, spell, choices, { m1, m2 }),
       };
     },
   },
@@ -151,7 +151,7 @@ export const ARCHETYPE_EVENTS: EventDefinition[] = [
         m2,
         headline: `Grand Ritual: The Casting of ${spell.name}`,
         body: `You announce a formal Sorcery-speed casting of ${spell.name}. ${m1Name} brought ceremonial snacks, ${m2Name} is complaining that this could have been an email, and arcane sparks are licking the curtains.`,
-        choices: injectCommanderBonusChoice(state, spell, choices),
+        choices: injectCommanderBonusChoice(state, spell, choices, { m1, m2 }),
       };
     },
   },
@@ -225,7 +225,7 @@ export const ARCHETYPE_EVENTS: EventDefinition[] = [
         m2,
         headline: `Who Touched ${spell.name}?!`,
         body: `Your prized artifact ${spell.name} is making a rhythmic *clunk-whirrr-beep* noise it definitely didn't make yesterday. ${m1Name} is holding a suspicious wrench behind their back, while ${m2Name} offers to "fix it by hitting it with a rock."`,
-        choices: injectCommanderBonusChoice(state, spell, choices),
+        choices: injectCommanderBonusChoice(state, spell, choices, { m1, m2 }),
       };
     },
   },
@@ -295,7 +295,7 @@ export const ARCHETYPE_EVENTS: EventDefinition[] = [
         m2,
         headline: `Living Under ${spell.name}`,
         body: `The lingering magic of ${spell.name} has been humming through the castle walls all week. ${m1Name} swears it's giving them uncanny powers, while ${m2Name} complains it makes all the soup taste faintly like static electricity.`,
-        choices: injectCommanderBonusChoice(state, spell, choices),
+        choices: injectCommanderBonusChoice(state, spell, choices, { m1, m2 }),
       };
     },
   },
@@ -361,7 +361,7 @@ export const ARCHETYPE_EVENTS: EventDefinition[] = [
         m2,
         headline: `Unannounced Guest: ${spell.name} Drops By`,
         body: `A shimmering tear in the Blind Eternities opens in the Guest Wing and ${spell.name} strolls in with massive main-character energy. They immediately start critiquing your deck's mana curve in front of ${m1Name}.`,
-        choices: injectCommanderBonusChoice(state, spell, choices),
+        choices: injectCommanderBonusChoice(state, spell, choices, { m1, m2 }),
       };
     },
   },

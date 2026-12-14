@@ -1,8 +1,6 @@
 import { resolveCastleWing } from '../classifier.js';
 import { TRAITS } from '../data/traits.js';
-import { addMemory, addTempTrait } from '../mutations.js';
-import { computeOpinion, getEffectiveStats } from '../opinion.js';
-import { clamp } from '../utils.js';
+import { computeOpinion } from '../opinion.js';
 import type {
   CastleFlagValue,
   CastleWing,
@@ -234,47 +232,4 @@ export function queueFollowUp(
     state.pendingFollowUps.push(entry);
   }
   return entry;
-}
-
-export function injectCommanderBonusChoice(
-  state: GameState,
-  spell: SpellCard,
-  choices: EventChoice[],
-): EventChoice[] {
-  const cmdr = state.commander;
-  const cStats = getEffectiveStats(cmdr);
-  if (hasTrait(cmdr, 'greedy') && choices.length < 4) {
-    choices.push({
-      special: 'Greedy Trait',
-      label: `Sell tickets to watch ${spell.name} unfold`,
-      sub: 'Peak hustle! Gain Drunk on Treasure (3t), +5 Authority, -10 Stress.',
-      tags: ['greedy'],
-      stressDelta: -10,
-      run: () => {
-        addTempTrait(cmdr, 'drunk_on_treasure', 3);
-        state.authority = clamp(state.authority + 5, 0, 100);
-        return `You set up a velvet rope and charge two Treasure tokens for front-row seats. Capitalism wins again.`;
-      },
-    });
-  } else if (cStats.power.total >= 5 && choices.length < 4) {
-    choices.push({
-      special: `Power ${cStats.power.total}`,
-      label: `Flex your ${cStats.power.total}/${cStats.toughness.total} frame until ${spell.name} resolves in your favor`,
-      sub: 'Pure combat clout! +9 Authority, Bloodthirsty/Reckless minions cheer.',
-      tags: ['bold'],
-      stressDelta: stressDeltaFor(cmdr, ['bold']),
-      run: () => {
-        state.authority = clamp(state.authority + 9, 0, 100);
-        state.minions
-          .filter(
-            (m) =>
-              !m.sideboarded &&
-              (m.permTraits.includes('bloodthirsty') || m.permTraits.includes('reckless')),
-          )
-          .forEach((m) => addMemory(m, 'Solved a spell by flexing!', 12, 4));
-        return `The stack trembles under the sheer weight of your ${cStats.power.total}/${cStats.toughness.total} stat line and quietly resolves exactly the way you wanted.`;
-      },
-    });
-  }
-  return choices;
 }

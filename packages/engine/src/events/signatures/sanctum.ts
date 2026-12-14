@@ -162,7 +162,6 @@ export const SANCTUM_SIGNATURE_EVENTS: EventDefinition[] = [
     cooldown: 3,
     baseWeight: 18,
     spellNames: ['command tower', 'reliquary tower'],
-    requiredCategories: ['land'],
     build: (ctx) => {
       const { state } = ctx;
       const spell = ctx.spell!;
