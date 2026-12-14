@@ -1,7 +1,7 @@
-import { classifyCard } from './classifier.js';
+import { classifyCard, deriveCardFunctionTags, resolveCastleWing } from './classifier.js';
 import { PRESET_DECKS } from './data/presets.js';
 import { TRAITS } from './data/traits.js';
-import { buildSpellEvent } from './events.js';
+import { directNextEvent } from './events/index.js';
 import { addMemory, addTempTrait, logChronicle } from './mutations.js';
 import { computeOpinion, computePairOpinion, getEffectiveStats } from './opinion.js';
 import { clamp, fmtSigned, hashStr } from './utils.js';
@@ -38,15 +38,9 @@ export function createEntityFromCard(card: ClassifiedCard, idx: number): Entity 
 }
 
 export function drawNextSpellEvent(state: GameState, specificSpell: SpellCard | null = null): void {
-  let spell = specificSpell;
-  if (!spell) {
-    const minCast = Math.min(...state.spells.map((s) => s.timesCast));
-    const pool = state.spells.filter((s) => s.timesCast === minCast);
-    spell = pool[Math.floor(Math.random() * pool.length)];
-  }
-  if (!spell) return;
-  spell.timesCast++;
-  state.currentEvent = buildSpellEvent(state, spell);
+  const nextEvent = directNextEvent(state, { specificSpell });
+  if (!nextEvent) return;
+  state.currentEvent = nextEvent;
   state.eventResolved = false;
   state.eventOutcomeText = '';
 }
@@ -103,6 +97,10 @@ export function createInitialState(
       imageUrl: s.imageUrl ?? null,
       manaCost: s.manaCost ?? null,
       timesCast: 0,
+      wing: s.wing ?? resolveCastleWing(s.cat, s.types, { name: s.name }),
+      functionTags: s.functionTags
+        ? [...s.functionTags]
+        : deriveCardFunctionTags(s.name, s.cat, s.types),
     })),
     currentEvent: null,
     eventResolved: false,
@@ -111,6 +109,10 @@ export function createInitialState(
     pairMods: {},
     chronicle: [],
     milestoneShown: null,
+    eventHistory: {},
+    castleFlags: {},
+    itemCustody: {},
+    pendingFollowUps: [],
   };
 
   logChronicle(
@@ -350,6 +352,16 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
     logChronicle(state, msg, 'bad');
   }
 
+  // 7. Prune stale item custody entries if a holder left or was benched
+  if (state.itemCustody) {
+    const activeIds = new Set([state.commander.id, ...active.map((m) => m.id)]);
+    for (const [itemKey, holderId] of Object.entries(state.itemCustody)) {
+      if (!activeIds.has(holderId)) {
+        delete state.itemCustody[itemKey];
+      }
+    }
+  }
+
   const milestone = checkMilestones(state);
   drawNextSpellEvent(state);
   return { milestone };
@@ -545,6 +557,11 @@ export function moveMinionToSpellbook(state: GameState, minionId: string): boole
   if (idx === -1) return false;
   const [m] = state.minions.splice(idx, 1);
   state.plots = state.plots.filter((p) => p.leaderId !== m.id);
+  if (state.itemCustody) {
+    for (const [itemKey, holderId] of Object.entries(state.itemCustody)) {
+      if (holderId === m.id) delete state.itemCustody[itemKey];
+    }
+  }
   state.spells.push({
     id: `sp_${Date.now()}_${hashStr(m.name)}`,
     name: m.name,
@@ -555,6 +572,8 @@ export function moveMinionToSpellbook(state: GameState, minionId: string): boole
     imageUrl: m.imageUrl || null,
     manaCost: m.manaCost || null,
     timesCast: 0,
+    wing: 'library',
+    functionTags: deriveCardFunctionTags(m.name, 'sorcery', 'Spell'),
   });
   logChronicle(
     state,

@@ -1,12 +1,15 @@
+import { deriveCardFunctionTags, resolveCastleWing } from './classifier.js';
 import { TRAITS } from './data/traits.js';
-import { buildSpellEvent } from './events.js';
+import { buildSpellEvent } from './events/index.js';
 import { computeOpinion, getEffectiveStats } from './opinion.js';
 import { clamp, fmtSigned } from './utils.js';
 import type {
+  CastleFlagValue,
   ChronicleEntry,
   ChronicleTone,
   Entity,
   GameState,
+  PendingFollowUp,
   Plot,
   SpellCard,
 } from './types.js';
@@ -33,6 +36,10 @@ export interface SerializedCampaignState {
   pairMods: Record<string, number>;
   chronicle: ChronicleEntry[];
   milestoneShown: string | null;
+  eventHistory?: Record<string, number>;
+  castleFlags?: Record<string, CastleFlagValue>;
+  itemCustody?: Record<string, string>;
+  pendingFollowUps?: PendingFollowUp[];
 }
 
 export interface DeserializedCampaign {
@@ -94,16 +101,23 @@ function cloneEntity(ent: Entity): Entity {
 }
 
 function cloneSpell(spell: SpellCard): SpellCard {
+  const cat = spell.cat || 'sorcery';
+  const types = String(spell.types || 'Spell');
+  const name = String(spell.name);
   return {
     id: String(spell.id),
-    name: String(spell.name),
-    cat: spell.cat || 'sorcery',
+    name,
+    cat,
     colors: Array.isArray(spell.colors) && spell.colors.length > 0 ? [...spell.colors] : ['C'],
-    types: String(spell.types || 'Spell'),
+    types,
     artUrl: spell.artUrl ?? null,
     imageUrl: spell.imageUrl ?? null,
     manaCost: spell.manaCost ?? null,
     timesCast: typeof spell.timesCast === 'number' && Number.isFinite(spell.timesCast) ? spell.timesCast : 0,
+    wing: spell.wing ?? resolveCastleWing(cat, types, { name }),
+    functionTags: Array.isArray(spell.functionTags)
+      ? [...spell.functionTags]
+      : deriveCardFunctionTags(name, cat, types),
   };
 }
 
@@ -140,6 +154,18 @@ export function serializeGameState(
       tone: c.tone,
     })),
     milestoneShown: state.milestoneShown,
+    eventHistory: { ...(state.eventHistory ?? {}) },
+    castleFlags: { ...(state.castleFlags ?? {}) },
+    itemCustody: { ...(state.itemCustody ?? {}) },
+    pendingFollowUps: (state.pendingFollowUps ?? []).map((f) => ({
+      id: f.id,
+      eventId: f.eventId,
+      dueTurn: f.dueTurn,
+      spellId: f.spellId,
+      m1Id: f.m1Id,
+      m2Id: f.m2Id,
+      payload: f.payload ? { ...f.payload } : undefined,
+    })),
   };
 }
 
@@ -195,6 +221,60 @@ export function deserializeGameState(raw: unknown): DeserializedCampaign | null 
     }
   }
 
+  const eventHistory: Record<string, number> = {};
+  if (isObjectRecord(raw.eventHistory)) {
+    for (const [key, val] of Object.entries(raw.eventHistory)) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        eventHistory[key] = val;
+      }
+    }
+  }
+
+  const castleFlags: Record<string, CastleFlagValue> = {};
+  if (isObjectRecord(raw.castleFlags)) {
+    for (const [key, val] of Object.entries(raw.castleFlags)) {
+      if (typeof val === 'boolean' || typeof val === 'string' || (typeof val === 'number' && Number.isFinite(val))) {
+        castleFlags[key] = val;
+      }
+    }
+  }
+
+  const itemCustody: Record<string, string> = {};
+  if (isObjectRecord(raw.itemCustody)) {
+    for (const [key, val] of Object.entries(raw.itemCustody)) {
+      if (typeof val === 'string' && val.trim()) {
+        itemCustody[key] = val;
+      }
+    }
+  }
+
+  const pendingFollowUps: PendingFollowUp[] = Array.isArray(raw.pendingFollowUps)
+    ? raw.pendingFollowUps
+        .filter(
+          (f): f is PendingFollowUp =>
+            isObjectRecord(f) &&
+            typeof f.id === 'string' &&
+            typeof f.eventId === 'string' &&
+            typeof f.dueTurn === 'number' &&
+            Number.isFinite(f.dueTurn),
+        )
+        .map((f) => ({
+          id: f.id,
+          eventId: f.eventId,
+          dueTurn: Math.floor(f.dueTurn),
+          spellId: typeof f.spellId === 'string' ? f.spellId : undefined,
+          m1Id: typeof f.m1Id === 'string' ? f.m1Id : undefined,
+          m2Id: typeof f.m2Id === 'string' ? f.m2Id : undefined,
+          payload: isObjectRecord(f.payload)
+            ? Object.fromEntries(
+                Object.entries(f.payload).filter(
+                  ([, v]) => typeof v === 'boolean' || typeof v === 'string' || typeof v === 'number',
+                ),
+              ) as Record<string, CastleFlagValue>
+            : undefined,
+        }))
+    : [];
+
   const chronicle: ChronicleEntry[] = Array.isArray(raw.chronicle)
     ? raw.chronicle
         .filter(
@@ -233,6 +313,10 @@ export function deserializeGameState(raw: unknown): DeserializedCampaign | null 
     pairMods,
     chronicle,
     milestoneShown: typeof raw.milestoneShown === 'string' ? raw.milestoneShown : null,
+    eventHistory,
+    castleFlags,
+    itemCustody,
+    pendingFollowUps,
   };
 
   const spellId =

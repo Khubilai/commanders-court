@@ -51,6 +51,42 @@ const saveChronicleSchema = z.object({
 
 const manaColorSchema = z.enum(['W', 'U', 'B', 'R', 'G', 'C']);
 
+const castleWingSchema = z.enum([
+  'throne_room',
+  'great_hall',
+  'library',
+  'treasury',
+  'armory',
+  'stables',
+  'sanctum',
+  'grounds',
+  'guest_wing',
+  'maybe_castle',
+  'dungeons',
+  'crypts',
+]);
+
+const cardFunctionTagSchema = z.enum([
+  'equipment',
+  'vehicle',
+  'mana_rock',
+  'treasure',
+  'ramp',
+  'card_draw',
+  'removal',
+  'boardwipe',
+  'counterspell',
+  'tutor',
+  'tokens',
+  'reanimate',
+  'tax_stax',
+  'aura_curse',
+  'saga',
+  'sacrifice',
+  'planeswalker',
+  'utility_land',
+]);
+
 const classifiedCardSchema = z.object({
   name: z.string().trim().min(1).max(200),
   cat: z.enum(['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker', 'land']),
@@ -71,6 +107,8 @@ const classifiedCardSchema = z.object({
   printedPower: z.string().max(20).nullable().optional(),
   printedToughness: z.string().max(20).nullable().optional(),
   traits: z.array(z.string().max(64)).nullable(),
+  wing: castleWingSchema.optional(),
+  functionTags: z.array(cardFunctionTagSchema).max(20).optional(),
 });
 
 const saveDeckSchema = z.object({
