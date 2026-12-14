@@ -3,6 +3,7 @@ import {
   ICONIC_PROSE_CARDS,
   MAX_PERMANENT_TRAITS,
   PERM_TRAIT_POOL,
+  PRESET_DECKS,
   STAT_DEFS,
   TRAITS,
   advanceTurn as engineAdvanceTurn,
@@ -42,6 +43,7 @@ import {
   type ManaColor,
   type MilestoneInfo,
   type MinionActionType,
+  type SavedDeck,
   type SerializedCampaignState,
   type SharedChronicleData,
   type StatKey,
@@ -56,6 +58,17 @@ import {
   type ReignStatus,
   type ReignTier,
 } from '../heraldry/commanderCrest.js';
+import {
+  buildSavedDeckFromCards,
+  defaultSavedDeckName,
+  mergeSavedDecks,
+  parseSavedDeckSelectValue,
+  readLocalSavedDecks,
+  removeLocalSavedDeck,
+  toSavedDeckSelectValue,
+  upsertLocalSavedDeck,
+  writeLocalSavedDecks,
+} from '../decks/savedDecks.js';
 
 interface CardLike {
   name: string;
@@ -118,6 +131,8 @@ export function mountLegacyCourt(): () => void {
   let commanderTraitWarning: string | null = null;
   let minionTraitWarning: string | null = null;
   let pendingParsedCards: ClassifiedCard[] = [];
+  let savedDecks: SavedDeck[] = readLocalSavedDecks();
+  let deckNameUserEdited = false;
 
   const STORAGE_SAVE_KEY = 'commanders_court_saved_reign_v1';
   const STORAGE_CAMPAIGN_ID_KEY = 'commanders_court_campaign_id_v1';
@@ -1551,24 +1566,204 @@ export function mountLegacyCourt(): () => void {
     }
   }
 
-  function syncPresetSelect(presetKey: string | null, commanderName: string): void {
+  function renderDeckSelector(selectedKey?: string | null, customCommanderName?: string): void {
     const sel = byId<HTMLSelectElement>('preset-select');
     if (!sel) return;
-    if (presetKey && presetKey !== '__custom__') {
-      const builtIn = sel.querySelector<HTMLOptionElement>(`option[value="${presetKey}"]`);
-      if (builtIn) {
-        sel.value = presetKey;
-        return;
+    const targetKey = selectedKey ?? activePresetKey ?? 'krenko';
+
+    sel.innerHTML = '';
+
+    const defaultGroup = document.createElement('optgroup');
+    defaultGroup.label = 'Default Decks';
+    for (const [key, preset] of Object.entries(PRESET_DECKS)) {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = `Deck: ${preset.commander}`;
+      defaultGroup.appendChild(opt);
+    }
+    sel.appendChild(defaultGroup);
+
+    if (savedDecks.length > 0) {
+      const savedGroup = document.createElement('optgroup');
+      savedGroup.label = `Saved Decks (${savedDecks.length})`;
+      for (const deck of savedDecks) {
+        const opt = document.createElement('option');
+        opt.value = toSavedDeckSelectValue(deck.id);
+        opt.textContent = `★ ${deck.name}`;
+        savedGroup.appendChild(opt);
       }
+      sel.appendChild(savedGroup);
     }
-    let customOpt = sel.querySelector<HTMLOptionElement>('option[value="__custom__"]');
-    if (!customOpt) {
-      customOpt = document.createElement('option');
+
+    const matchingOpt = [...sel.options].find((o) => o.value === targetKey);
+    if (matchingOpt) {
+      sel.value = targetKey;
+      return;
+    }
+
+    if (targetKey === '__custom__' || customCommanderName) {
+      const customOpt = document.createElement('option');
       customOpt.value = '__custom__';
+      customOpt.textContent = `Custom: ${customCommanderName || state?.commander.name || 'Deck'}`;
       sel.appendChild(customOpt);
+      sel.value = '__custom__';
+      return;
     }
-    customOpt.textContent = `Custom: ${commanderName}`;
-    sel.value = '__custom__';
+
+    sel.value = Object.keys(PRESET_DECKS)[0] || 'krenko';
+  }
+
+  function syncPresetSelect(presetKey: string | null, commanderName: string): void {
+    renderDeckSelector(presetKey, commanderName);
+  }
+
+  function renderSavedDecksManager(): void {
+    const section = byId('saved-decks-section');
+    const countEl = byId('saved-decks-count');
+    const listEl = byId('saved-decks-list');
+    if (!section || !listEl) return;
+
+    if (savedDecks.length === 0) {
+      section.classList.add('hidden');
+      listEl.innerHTML = '';
+      return;
+    }
+
+    section.classList.remove('hidden');
+    if (countEl) {
+      countEl.textContent = `${savedDecks.length} saved`;
+    }
+
+    listEl.innerHTML = savedDecks
+      .map((deck) => {
+        const isActive = activePresetKey === toSavedDeckSelectValue(deck.id);
+        const pipsHtml = renderPips(normalizeHeraldicColors(deck.commander.colors), null);
+        return `<div class="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border ${isActive ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--content)] text-xs">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-semibold truncate">${esc(deck.name)}</span>
+              <span class="flex items-center gap-0.5 shrink-0">${pipsHtml}</span>
+            </div>
+            <div class="text-[11px] text-[var(--muted-foreground)] mt-0.5 truncate">
+              Commander: <span class="card-ref" data-card-preview="${esc(deck.commander.name)}">${esc(deck.commander.name)}</span> · ${deck.creatures.length} minions · ${deck.spells.length} spells
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-load-saved-deck="${esc(deck.id)}" class="text-xs font-medium px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] cursor-pointer transition">
+              ${isActive ? 'Restart' : 'Play'}
+            </button>
+            <button type="button" data-delete-saved-deck="${esc(deck.id)}" title="Remove saved deck" class="text-xs px-2 py-1 rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] hover:text-[var(--error)] hover:border-[var(--error)] cursor-pointer transition">
+              ✕
+            </button>
+          </div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  async function hydrateSavedDecksFromServer(): Promise<void> {
+    if (apiAvailable !== true || signal.aborted) return;
+    try {
+      const resp = await fetch('./api/decks', { signal });
+      if (!resp.ok) return;
+      const json = (await resp.json()) as { decks?: SavedDeck[] };
+      const serverDecks = Array.isArray(json.decks) ? json.decks : [];
+      const localDecks = readLocalSavedDecks();
+      const serverIds = new Set(serverDecks.map((d) => d.id));
+      const merged = mergeSavedDecks(localDecks, serverDecks);
+      savedDecks = merged;
+      writeLocalSavedDecks(merged);
+
+      // Push any local-only decks up to SQLite so browser and server stay in sync
+      for (const localOnly of localDecks) {
+        if (!serverIds.has(localOnly.id)) {
+          void fetch('./api/decks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: localOnly.id,
+              name: localOnly.name,
+              commander: localOnly.commander,
+              creatures: localOnly.creatures,
+              spells: localOnly.spells,
+            }),
+            signal,
+          }).catch(() => {
+            // Ignore transient sync error
+          });
+        }
+      }
+
+      if (!signal.aborted) {
+        renderDeckSelector(activePresetKey, state?.commander.name);
+        renderSavedDecksManager();
+      }
+    } catch {
+      // Ignore unreachable server
+    }
+  }
+
+  function saveDeckToLibrary(deck: SavedDeck): void {
+    savedDecks = upsertLocalSavedDeck(deck);
+    renderDeckSelector(toSavedDeckSelectValue(deck.id), deck.commander.name);
+    renderSavedDecksManager();
+
+    if (apiAvailable === true) {
+      void fetch('./api/decks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: deck.id,
+          name: deck.name,
+          commander: deck.commander,
+          creatures: deck.creatures,
+          spells: deck.spells,
+        }),
+        signal,
+      }).catch(() => {
+        // Local copy already persisted
+      });
+    }
+  }
+
+  function deleteDeckFromLibrary(deckId: string): void {
+    const existing = savedDecks.find((d) => d.id === deckId);
+    savedDecks = removeLocalSavedDeck(deckId);
+    if (activePresetKey === toSavedDeckSelectValue(deckId)) {
+      activePresetKey = '__custom__';
+    }
+    renderDeckSelector(activePresetKey, state?.commander.name);
+    renderSavedDecksManager();
+
+    if (apiAvailable === true) {
+      void fetch(`./api/decks/${encodeURIComponent(deckId)}`, {
+        method: 'DELETE',
+        signal,
+      }).catch(() => {
+        // Local delete already applied
+      });
+    }
+
+    if (existing) {
+      showFeedbackBox(`Removed "${existing.name}" from your Saved Decks.`, 'neutral');
+    }
+  }
+
+  function loadSavedDeck(deckId: string): boolean {
+    const deck = savedDecks.find((d) => d.id === deckId);
+    if (!deck) return false;
+    activePresetKey = toSavedDeckSelectValue(deck.id);
+    renderDeckSelector(activePresetKey, deck.commander.name);
+    closeImportModal();
+    startNewSimulation(
+      createInitialState(deck.name, deck.commander, deck.creatures, deck.spells),
+      { autoSave: true },
+    );
+    showFeedbackBox(
+      `Loaded saved deck "${deck.name}" with ${deck.creatures.length} Court minions and ${deck.spells.length} Spell Events!`,
+      'good',
+    );
+    return true;
   }
 
   function syncSaveControls(): void {
@@ -1701,6 +1896,12 @@ export function mountLegacyCourt(): () => void {
     }
     isViewingSavedReign = false;
     const selVal = byId<HTMLSelectElement>('preset-select')?.value || 'krenko';
+    const savedId = parseSavedDeckSelectValue(selVal);
+    if (savedId && loadSavedDeck(savedId)) {
+      syncSaveControls();
+      showFeedbackBox('Saved reign cleared. Started a fresh Turn 1 reign!', 'neutral');
+      return;
+    }
     const nextKey = selVal === '__custom__' ? 'krenko' : selVal;
     syncPresetSelect(nextKey, '');
     loadPreset(nextKey);
@@ -2080,8 +2281,17 @@ export function mountLegacyCourt(): () => void {
     renderAll();
   }
 
+  function syncLaunchDeckButtonLabel(): void {
+    const chk = byId<HTMLInputElement>('chk-save-deck');
+    const btn = byId('btn-launch-deck');
+    if (btn) {
+      btn.textContent = chk?.checked !== false ? 'Save & Start Reign' : 'Start Reign';
+    }
+  }
+
   function openImportModal(): void {
     hideCardPreview();
+    renderSavedDecksManager();
     byId('import-step-input')?.classList.remove('hidden');
     byId('import-step-review')?.classList.add('hidden');
     byId('import-status')?.classList.add('hidden');
@@ -2103,6 +2313,12 @@ export function mountLegacyCourt(): () => void {
     if (summaryEl) {
       summaryEl.textContent = `Commander: ${cmdr ? cmdr.name : 'None'} · ${creatures.length} Court Creatures · ${spells.length} Spell Events`;
     }
+
+    const nameInput = byId<HTMLInputElement>('import-deck-name');
+    if (nameInput && cmdr && !deckNameUserEdited) {
+      nameInput.value = defaultSavedDeckName(cmdr.name);
+    }
+    syncLaunchDeckButtonLabel();
 
     document.querySelectorAll<HTMLElement>('.review-filter').forEach((btn) => {
       const on = btn.dataset.reviewFilter === reviewFilter;
@@ -2220,6 +2436,7 @@ export function mountLegacyCourt(): () => void {
     }
 
     reviewFilter = 'court';
+    deckNameUserEdited = false;
     byId('import-step-input')?.classList.add('hidden');
     byId('import-step-review')?.classList.remove('hidden');
     renderReviewList();
@@ -2416,6 +2633,11 @@ export function mountLegacyCourt(): () => void {
     (e) => {
       const val = (e.target as HTMLSelectElement).value;
       if (val === '__custom__') return;
+      const savedId = parseSavedDeckSelectValue(val);
+      if (savedId) {
+        loadSavedDeck(savedId);
+        return;
+      }
       loadPreset(val);
     },
     { signal },
@@ -2432,12 +2654,27 @@ export function mountLegacyCourt(): () => void {
     () => {
       byId('import-step-review')?.classList.add('hidden');
       byId('import-step-input')?.classList.remove('hidden');
+      renderSavedDecksManager();
     },
     { signal },
   );
   byId('btn-parse-deck')?.addEventListener('click', () => {
     void handleParseDeck();
   }, { signal });
+
+  byId<HTMLInputElement>('import-deck-name')?.addEventListener(
+    'input',
+    () => {
+      deckNameUserEdited = true;
+    },
+    { signal },
+  );
+
+  byId<HTMLInputElement>('chk-save-deck')?.addEventListener(
+    'change',
+    syncLaunchDeckButtonLabel,
+    { signal },
+  );
 
   byId('btn-load-sample-paste')?.addEventListener(
     'click',
@@ -2479,13 +2716,38 @@ Spells:
       const cmdrIdx = pendingParsedCards.findIndex((c) => c.isSelectedCommander);
       if (cmdrIdx === -1) return;
       const cmdrCard = pendingParsedCards[cmdrIdx];
+      const nameVal = (byId<HTMLInputElement>('import-deck-name')?.value || '').trim();
+      const deckName = nameVal || defaultSavedDeckName(cmdrCard.name);
+      const shouldSave = byId<HTMLInputElement>('chk-save-deck')?.checked !== false;
+
+      if (shouldSave) {
+        const savedDeck = buildSavedDeckFromCards({
+          name: deckName,
+          commander: cmdrCard,
+          cards: pendingParsedCards,
+        });
+        saveDeckToLibrary(savedDeck);
+        activePresetKey = toSavedDeckSelectValue(savedDeck.id);
+        renderDeckSelector(activePresetKey, savedDeck.commander.name);
+        closeImportModal();
+        startNewSimulation(
+          createInitialState(savedDeck.name, savedDeck.commander, savedDeck.creatures, savedDeck.spells),
+          { autoSave: true },
+        );
+        showFeedbackBox(
+          `Saved "${savedDeck.name}" to your Deck Selector and launched a new reign!`,
+          'good',
+        );
+        return;
+      }
+
       const creatures = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat === 'creature');
       const spells = pendingParsedCards.filter((c, i) => i !== cmdrIdx && c.cat !== 'creature');
       activePresetKey = '__custom__';
       syncPresetSelect('__custom__', cmdrCard.name);
       closeImportModal();
       startNewSimulation(
-        createInitialState(`${cmdrCard.name} — Custom Deck`, cmdrCard, creatures, spells),
+        createInitialState(deckName, cmdrCard, creatures, spells),
         { autoSave: true },
       );
     },
@@ -2626,6 +2888,10 @@ Spells:
     'click',
     () => {
       const val = byId<HTMLSelectElement>('preset-select')?.value || 'krenko';
+      const savedId = parseSavedDeckSelectValue(val);
+      if (savedId && loadSavedDeck(savedId)) {
+        return;
+      }
       if (val === '__custom__' && pendingParsedCards.length > 0) {
         byId('btn-launch-deck')?.click();
       } else {
@@ -2664,6 +2930,18 @@ Spells:
     (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+
+      const loadSavedBtn = target.closest<HTMLElement>('[data-load-saved-deck]');
+      if (loadSavedBtn?.dataset.loadSavedDeck) {
+        loadSavedDeck(loadSavedBtn.dataset.loadSavedDeck);
+        return;
+      }
+
+      const deleteSavedBtn = target.closest<HTMLElement>('[data-delete-saved-deck]');
+      if (deleteSavedBtn?.dataset.deleteSavedDeck) {
+        deleteDeckFromLibrary(deleteSavedBtn.dataset.deleteSavedDeck);
+        return;
+      }
 
       if (target.closest('[data-dismiss-feedback]')) {
         byId('interaction-feedback')?.classList.add('hidden');
@@ -2915,12 +3193,20 @@ Spells:
     );
   }
 
+  // Populate deck selector from PRESET_DECKS + locally saved decks before booting
+  renderDeckSelector('krenko');
+  renderSavedDecksManager();
+
   // Resume saved reign automatically if present; otherwise boot into Krenko's goblin court!
   if (!resumeSavedReign(true)) {
     loadPreset('krenko');
+    renderDeckSelector('krenko');
   }
   void detectApiAvailability().then(() => {
-    if (!signal.aborted) syncSaveControls();
+    if (!signal.aborted) {
+      syncSaveControls();
+      void hydrateSavedDecksFromServer();
+    }
   });
   void loadSharedChronicleFromUrl();
 

@@ -243,6 +243,16 @@ export interface PresetDeck {
   spells: string[];
 }
 
+export interface SavedDeck {
+  id: string;
+  name: string;
+  commander: ClassifiedCard;
+  creatures: ClassifiedCard[];
+  spells: ClassifiedCard[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ActionResult {
   message: string;
   tone: ChronicleTone;

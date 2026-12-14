@@ -49,6 +49,38 @@ const saveChronicleSchema = z.object({
   entries: z.array(chronicleEntrySchema).min(1).max(200),
 });
 
+const manaColorSchema = z.enum(['W', 'U', 'B', 'R', 'G', 'C']);
+
+const classifiedCardSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  cat: z.enum(['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker', 'land']),
+  colors: z.array(manaColorSchema).max(6),
+  types: z.string().max(200),
+  cmdr: z.boolean(),
+  explicitCmdr: z.boolean().optional(),
+  isSelectedCommander: z.boolean().optional(),
+  artUrl: z.string().max(500).nullable(),
+  imageUrl: z.string().max(500).nullable().optional(),
+  manaCost: z.string().max(100).nullable().optional(),
+  stats: z
+    .object({
+      power: z.number(),
+      toughness: z.number(),
+    })
+    .nullable(),
+  printedPower: z.string().max(20).nullable().optional(),
+  printedToughness: z.string().max(20).nullable().optional(),
+  traits: z.array(z.string().max(64)).nullable(),
+});
+
+const saveDeckSchema = z.object({
+  id: z.string().trim().min(1).max(64).optional(),
+  name: z.string().trim().min(1).max(200),
+  commander: classifiedCardSchema,
+  creatures: z.array(classifiedCardSchema).max(150),
+  spells: z.array(classifiedCardSchema).max(150),
+});
+
 export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch }: CreateAppOptions) {
   const app = new Hono();
   const inFlightImages = new Map<string, Promise<{ contentType: string; data: Uint8Array } | null>>();
@@ -231,6 +263,39 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
     const chronicle = db.getChronicle(c.req.param('id'));
     if (!chronicle) return c.json({ error: 'Chronicle not found' }, 404);
     return c.json({ chronicle });
+  });
+
+  app.get('/api/decks', (c) => {
+    return c.json({ decks: db.listDecks() });
+  });
+
+  app.post('/api/decks', async (c) => {
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = saveDeckSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid deck payload', details: parsed.error.flatten() }, 400);
+    }
+    const id = parsed.data.id ?? crypto.randomUUID();
+    const deck = db.saveDeck({
+      id,
+      name: parsed.data.name,
+      commander: parsed.data.commander,
+      creatures: parsed.data.creatures,
+      spells: parsed.data.spells,
+    });
+    return c.json({ deck }, 201);
+  });
+
+  app.get('/api/decks/:id', (c) => {
+    const deck = db.getDeck(c.req.param('id'));
+    if (!deck) return c.json({ error: 'Deck not found' }, 404);
+    return c.json({ deck });
+  });
+
+  app.delete('/api/decks/:id', (c) => {
+    const deleted = db.deleteDeck(c.req.param('id'));
+    if (!deleted) return c.json({ error: 'Deck not found' }, 404);
+    return c.json({ deleted: true });
   });
 
   // Serve compiled Vite web frontend in production when WEB_DIST_DIR exists

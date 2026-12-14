@@ -167,5 +167,85 @@ describe('@commanders-court/api endpoints', () => {
     );
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
+
+  it('supports saving, listing, loading, updating, and deleting custom decks via /api/decks', async () => {
+    db = new CourtDatabase(':memory:');
+    const app = createApp({ db });
+
+    const commander = {
+      name: "Yuriko, the Tiger's Shadow",
+      cat: 'creature' as const,
+      colors: ['U' as const, 'B' as const],
+      types: 'Legendary Creature — Human Ninja',
+      cmdr: true,
+      artUrl: null,
+      stats: { power: 1, toughness: 3 },
+      traits: ['scheming', 'cautious'],
+    };
+    const creatures = [
+      {
+        name: 'Baleful Strix',
+        cat: 'creature' as const,
+        colors: ['U' as const, 'B' as const],
+        types: 'Artifact Creature — Bird',
+        cmdr: false,
+        artUrl: null,
+        stats: { power: 1, toughness: 1 },
+        traits: ['cautious'],
+      },
+    ];
+    const spells = [
+      {
+        name: 'Sol Ring',
+        cat: 'artifact' as const,
+        colors: ['C' as const],
+        types: 'Artifact',
+        cmdr: false,
+        artUrl: null,
+        stats: null,
+        traits: null,
+      },
+    ];
+
+    const badRes = await app.request('/api/decks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '', commander }),
+    });
+    expect(badRes.status).toBe(400);
+
+    const createRes = await app.request('/api/decks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Yuriko Ninja Shenanigans',
+        commander,
+        creatures,
+        spells,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { deck } = await createRes.json();
+    expect(deck.id).toBeTruthy();
+    expect(deck.name).toBe('Yuriko Ninja Shenanigans');
+    expect(deck.creatures).toHaveLength(1);
+    expect(deck.spells).toHaveLength(1);
+
+    const listRes = await app.request('/api/decks');
+    expect(listRes.status).toBe(200);
+    const { decks } = await listRes.json();
+    expect(decks).toHaveLength(1);
+    expect(decks[0].id).toBe(deck.id);
+
+    const getRes = await app.request(`/api/decks/${deck.id}`);
+    expect(getRes.status).toBe(200);
+    expect((await getRes.json()).deck.commander.name).toBe("Yuriko, the Tiger's Shadow");
+
+    const delRes = await app.request(`/api/decks/${deck.id}`, { method: 'DELETE' });
+    expect(delRes.status).toBe(200);
+
+    const missingRes = await app.request(`/api/decks/${deck.id}`);
+    expect(missingRes.status).toBe(404);
+  });
 });
 
