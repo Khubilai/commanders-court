@@ -17,6 +17,7 @@ export {
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
+  type MinionPickCriteria,
   type ResolvedChainActors,
 } from './helpers.js';
 

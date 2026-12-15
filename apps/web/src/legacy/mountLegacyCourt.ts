@@ -1,10 +1,12 @@
 import {
   CARD_DB,
   CASTLE_WINGS,
+  CREATURE_ABILITY_META,
   ICONIC_PROSE_CARDS,
   MAX_PERMANENT_TRAITS,
   PERM_TRAIT_POOL,
   PRESET_DECKS,
+  STAT_ARCHETYPE_META,
   STAT_DEFS,
   TRAITS,
   advanceTurn as engineAdvanceTurn,
@@ -23,6 +25,7 @@ import {
   formatSharedChronicleMarkdown,
   getConflictingPermTrait,
   getEffectiveStats,
+  getEntityProfile,
   hashStr,
   loadPresetDeckState,
   moveMinionToSpellbook as engineMoveMinionToSpellbook,
@@ -38,6 +41,8 @@ import {
   type ChronicleTone,
   type ClassifiedCard,
   type CourtRole,
+  type CreatureAbilityTag,
+  type CreatureStatArchetype,
   type EffectiveStat,
   type Entity,
   type GameState,
@@ -588,6 +593,28 @@ export function mountLegacyCourt(): () => void {
     }).join('');
   }
 
+  function renderCreatureAbilityBadges(entity: Entity): string {
+    const profile = getEntityProfile(entity);
+    const pills: string[] = [];
+    for (const tag of profile.abilityTags.slice(0, 4)) {
+      const meta = CREATURE_ABILITY_META[tag];
+      if (!meta) continue;
+      pills.push(
+        `<span class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border border-[var(--border)] bg-[var(--secondary)] text-[var(--foreground)]" title="MTG ${meta.kind === 'keyword' ? 'Keyword' : 'Ability Role'}: ${esc(meta.label)}"><span aria-hidden="true">${meta.icon}</span><span>${esc(meta.label)}</span></span>`,
+      );
+    }
+    if (profile.statArchetype && profile.statArchetype !== 'balanced' && pills.length < 5) {
+      const arch = STAT_ARCHETYPE_META[profile.statArchetype];
+      if (arch) {
+        pills.push(
+          `<span class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border border-[var(--card-border)] bg-[var(--content)] text-[var(--muted-foreground)]" title="${esc(arch.desc)}"><span aria-hidden="true">${arch.icon}</span><span>${esc(arch.label)}</span></span>`,
+        );
+      }
+    }
+    if (pills.length === 0) return '';
+    return `<div class="col-span-2 flex flex-wrap items-center gap-1 pt-1">${pills.join('')}</div>`;
+  }
+
   function renderStatBreakdownRows(eff: EffectiveStat): string {
     return eff.sources
       .map((src) => {
@@ -770,7 +797,9 @@ export function mountLegacyCourt(): () => void {
     }
     const statsGrid = byId('cmdr-stats-grid');
     if (statsGrid) {
-      statsGrid.innerHTML = renderPTStatCards(cmdr, 'commander', 'bg-[var(--content)]');
+      statsGrid.innerHTML =
+        renderPTStatCards(cmdr, 'commander', 'bg-[var(--content)]') +
+        renderCreatureAbilityBadges(cmdr);
     }
 
     const permEl = byId('cmdr-perm-traits');
@@ -1237,7 +1266,8 @@ export function mountLegacyCourt(): () => void {
 
     const statsEl = byId('minion-modal-stats');
     if (statsEl) {
-      statsEl.innerHTML = renderPTStatCards(m, m.id, 'bg-[var(--card)]');
+      statsEl.innerHTML =
+        renderPTStatCards(m, m.id, 'bg-[var(--card)]') + renderCreatureAbilityBadges(m);
     }
 
     const traitsEl = byId('minion-modal-traits');
@@ -1500,6 +1530,11 @@ export function mountLegacyCourt(): () => void {
             artUrl: string | null;
             imageUrl?: string | null;
             manaCost?: string | null;
+            cmc?: number | null;
+            oracleText?: string | null;
+            keywords?: string[];
+            abilityTags?: CreatureAbilityTag[];
+            statArchetype?: CreatureStatArchetype | null;
             baseStats?: Stats;
             printedPower?: string | null;
             printedToughness?: string | null;
@@ -1510,6 +1545,11 @@ export function mountLegacyCourt(): () => void {
             if (hit.artUrl) card.artUrl = hit.artUrl;
             if (hit.imageUrl) card.imageUrl = hit.imageUrl;
             if (hit.manaCost && !card.manaCost) card.manaCost = hit.manaCost;
+            if (hit.cmc !== undefined && hit.cmc !== null) card.cmc = hit.cmc;
+            if (hit.oracleText) card.oracleText = hit.oracleText;
+            if (hit.keywords && hit.keywords.length > 0) card.keywords = [...hit.keywords];
+            if (hit.abilityTags && hit.abilityTags.length > 0) card.abilityTags = [...hit.abilityTags];
+            if (hit.statArchetype) card.statArchetype = hit.statArchetype;
             if (card.baseStats && hit.stats) {
               card.baseStats = { ...hit.stats };
               if (hit.printedPower !== undefined) card.printedPower = hit.printedPower;

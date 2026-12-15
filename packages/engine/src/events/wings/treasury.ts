@@ -24,7 +24,9 @@ export const TREASURY_WING_EVENTS: EventDefinition[] = [
       const { state } = ctx;
       const spell = ctx.spell!;
       const cmdr = state.commander;
-      const { m1, m2, m1Name, m2Name } = resolveEventCast(ctx);
+      const { m1, m2, m1Name, m2Name } = resolveEventCast(ctx, {
+        preferAbilities: ['mana_dork', 'treasure_maker'],
+      });
 
       const choices: EventChoice[] = [
         {

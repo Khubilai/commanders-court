@@ -1,4 +1,5 @@
 import { classifyCard, deriveCardFunctionTags, resolveCastleWing } from './classifier.js';
+import { computeCreatureProfile, entityHasAbility, getEntityProfile } from './creatureProfile.js';
 import { PRESET_DECKS } from './data/presets.js';
 import { TRAITS } from './data/traits.js';
 import { directNextEvent } from './events/index.js';
@@ -17,6 +18,27 @@ import type {
 } from './types.js';
 
 export function createEntityFromCard(card: ClassifiedCard, idx: number): Entity {
+  const baseStats = card.stats ? { ...card.stats } : { power: 2, toughness: 2 };
+  const profile =
+    card.abilityTags && card.statArchetype
+      ? {
+          keywords: card.keywords ? [...card.keywords] : [],
+          abilityTags: [...card.abilityTags],
+          statArchetype: card.statArchetype,
+          cmc: card.cmc ?? null,
+        }
+      : computeCreatureProfile({
+          name: card.name,
+          types: card.types || 'Creature',
+          stats: baseStats,
+          printedPower: card.printedPower ?? null,
+          printedToughness: card.printedToughness ?? null,
+          manaCost: card.manaCost ?? null,
+          cmc: card.cmc ?? null,
+          oracleText: card.oracleText ?? null,
+          keywords: card.keywords ?? null,
+        });
+
   return {
     id: `ent_${idx}_${hashStr(card.name)}`,
     name: card.name,
@@ -25,7 +47,12 @@ export function createEntityFromCard(card: ClassifiedCard, idx: number): Entity 
     artUrl: card.artUrl || null,
     imageUrl: card.imageUrl || null,
     manaCost: card.manaCost || null,
-    baseStats: card.stats ? { ...card.stats } : { power: 2, toughness: 2 },
+    cmc: profile.cmc,
+    oracleText: card.oracleText ?? null,
+    keywords: profile.keywords,
+    abilityTags: profile.abilityTags,
+    statArchetype: profile.statArchetype,
+    baseStats,
     printedPower: card.printedPower ?? null,
     printedToughness: card.printedToughness ?? null,
     permTraits: card.traits ? [...card.traits] : ['humble', 'loyal'],
@@ -227,22 +254,52 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
     });
   });
 
-  // 2. Court Role passive effects
+  // 2. Court Role passive effects (flavored by creature stats & abilities)
   const jester = state.minions.find((m) => !m.sideboarded && m.role === 'jester');
   if (jester) {
-    state.stress = clamp(state.stress - 8, 0, 100);
-    logChronicle(
-      state,
-      `Court Jester ${jester.name} juggled mana rocks to ease your Stress (-8).`,
-      'good',
-    );
+    if (entityHasAbility(jester, 'deathtouch') || entityHasAbility(jester, 'menace')) {
+      state.stress = clamp(state.stress - 6, 0, 100);
+      logChronicle(
+        state,
+        `Court Jester ${jester.name} delivered a darkly intimidating comedy set—everyone laughed very nervously (-6 Stress).`,
+        'good',
+      );
+    } else if (entityHasAbility(jester, 'flash') || entityHasAbility(jester, 'token_maker')) {
+      state.stress = clamp(state.stress - 10, 0, 100);
+      logChronicle(
+        state,
+        `Court Jester ${jester.name} conjured surprise slapstick tokens across the Great Hall (-10 Stress)!`,
+        'good',
+      );
+    } else {
+      state.stress = clamp(state.stress - 8, 0, 100);
+      logChronicle(
+        state,
+        `Court Jester ${jester.name} juggled mana rocks to ease your Stress (-8).`,
+        'good',
+      );
+    }
   }
   const lt = state.minions.find((m) => !m.sideboarded && m.role === 'lieutenant');
   if (lt) {
-    state.authority = clamp(state.authority + 2, 0, 100);
+    const ltProfile = getEntityProfile(lt);
+    if (
+      entityHasAbility(lt, 'lord_buffer') ||
+      entityHasAbility(lt, 'vigilance') ||
+      ltProfile.statArchetype === 'colossus'
+    ) {
+      state.authority = clamp(state.authority + 3, 0, 100);
+      logChronicle(
+        state,
+        `Lieutenant ${lt.name} drilled the courtyard watch with crisp military discipline (+3 Authority).`,
+        'good',
+      );
+    } else {
+      state.authority = clamp(state.authority + 2, 0, 100);
+    }
   }
 
-  // 3. Autonomous Minion-to-Minion Social Drama!
+  // 3. Autonomous Minion-to-Minion Social Drama (ability- & stat-aware!)
   const active = state.minions.filter((m) => !m.sideboarded);
   if (active.length >= 2) {
     const a = active[Math.floor(Math.random() * active.length)];
@@ -250,23 +307,44 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
     const b = others[Math.floor(Math.random() * others.length)];
     const pairOp = computePairOpinion(a, b, state.pairMods);
     const pairKey = [a.id, b.id].sort().join('::');
+    const aProf = getEntityProfile(a);
+    const bProf = getEntityProfile(b);
 
     if (pairOp >= 15) {
       state.pairMods[pairKey] = clamp((state.pairMods[pairKey] || 0) + 8, -60, 60);
-      const jokes = [
-        `${a.name} and ${b.name} bonded over snacks in the Command Tower breakroom.`,
-        `${a.name} complimented ${b.name}'s flavor text; their friendship deepened!`,
-        `${a.name} and ${b.name} formed a two-creature book club.`,
-      ];
-      logChronicle(state, jokes[Math.floor(Math.random() * jokes.length)], 'neutral');
+      let msg: string;
+      if (entityHasAbility(a, 'flying') && entityHasAbility(b, 'flying')) {
+        msg = `${a.name} and ${b.name} perched together on the castle battlements gossiping about groundbound creatures.`;
+      } else if (entityHasAbility(a, 'mana_dork') && entityHasAbility(b, 'card_draw')) {
+        msg = `${a.name} and ${b.name} bonded in the Grand Library nerding out over turn-two value curves.`;
+      } else {
+        const jokes = [
+          `${a.name} and ${b.name} bonded over snacks in the Command Tower breakroom.`,
+          `${a.name} complimented ${b.name}'s flavor text; their friendship deepened!`,
+          `${a.name} and ${b.name} formed a two-creature book club.`,
+        ];
+        msg = jokes[Math.floor(Math.random() * jokes.length)];
+      }
+      logChronicle(state, msg, 'neutral');
     } else if (pairOp <= -12) {
       state.pairMods[pairKey] = clamp((state.pairMods[pairKey] || 0) - 10, -60, 60);
-      const feuds = [
-        `${a.name} stole ${b.name}'s labeled yogurt from the Command Zone fridge!`,
-        `${a.name} and ${b.name} got into a shouting match over who gets priority in combat.`,
-        `${a.name} accidentally tapped ${b.name} while stretching; tension rises!`,
-      ];
-      logChronicle(state, feuds[Math.floor(Math.random() * feuds.length)], 'warn');
+      let msg: string;
+      if (entityHasAbility(a, 'sac_outlet') && entityHasAbility(b, 'token_maker')) {
+        msg = `${a.name} stared hungrily at ${b.name}'s freshly made tokens; ${b.name} filed a restraining edict!`;
+      } else if (
+        (entityHasAbility(a, 'trample') || aProf.statArchetype === 'colossus') &&
+        (bProf.statArchetype === 'fragile_one_toughness' || bProf.statArchetype === 'small_fry')
+      ) {
+        msg = `${a.name} accidentally stepped straight over tiny ${b.name} in the Great Hall without noticing!`;
+      } else {
+        const feuds = [
+          `${a.name} stole ${b.name}'s labeled yogurt from the Command Zone fridge!`,
+          `${a.name} and ${b.name} got into a shouting match over who gets priority in combat.`,
+          `${a.name} accidentally tapped ${b.name} while stretching; tension rises!`,
+        ];
+        msg = feuds[Math.floor(Math.random() * feuds.length)];
+      }
+      logChronicle(state, msg, 'warn');
     } else if (Math.random() < 0.45) {
       const spontaneous: Array<[string, string]> = [
         ['vibing', `${a.name} found a sunny windowsill and is now Unbothered & Vibing.`],
@@ -280,20 +358,66 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
     }
   }
 
-  // 4. Adoring Minion Spontaneous Gift!
+  // 4. Adoring Minion Spontaneous Gift (flavored by creature abilities!)
   const adoring = active.filter((m) => computeOpinion(m, state.commander, state).score >= 60);
   if (adoring.length > 0 && Math.random() < 0.45) {
     const fan = adoring[Math.floor(Math.random() * adoring.length)];
-    state.authority = clamp(state.authority + 4, 0, 100);
-    state.stress = clamp(state.stress - 6, 0, 100);
-    logChronicle(
-      state,
-      `Devoted minion ${fan.name} brewed you artisanal mana-espresso (+4 Authority, -6 Stress).`,
-      'good',
-    );
+    const fanProf = getEntityProfile(fan);
+    if (entityHasAbility(fan, 'mana_dork')) {
+      state.authority = clamp(state.authority + 5, 0, 100);
+      state.stress = clamp(state.stress - 6, 0, 100);
+      logChronicle(
+        state,
+        `Devoted mana-dork ${fan.name} tapped early to brew turbo-mana espresso (+5 Authority, -6 Stress).`,
+        'good',
+      );
+    } else if (entityHasAbility(fan, 'lifegain_drain') || entityHasAbility(fan, 'lifelink')) {
+      state.authority = clamp(state.authority + 3, 0, 100);
+      state.stress = clamp(state.stress - 10, 0, 100);
+      logChronicle(
+        state,
+        `Devoted minion ${fan.name} brought you a soothing vitality tonic (+3 Authority, -10 Stress).`,
+        'good',
+      );
+    } else if (entityHasAbility(fan, 'card_draw')) {
+      state.authority = clamp(state.authority + 6, 0, 100);
+      state.stress = clamp(state.stress - 4, 0, 100);
+      logChronicle(
+        state,
+        `Devoted scholar ${fan.name} fetched rare tactical scrolls from the Grand Library (+6 Authority, -4 Stress).`,
+        'good',
+      );
+    } else if (entityHasAbility(fan, 'treasure_maker')) {
+      state.authority = clamp(state.authority + 5, 0, 100);
+      state.stress = clamp(state.stress - 5, 0, 100);
+      addTempTrait(state.commander, 'drunk_on_treasure', 2);
+      logChronicle(
+        state,
+        `Devoted minion ${fan.name} dropped a gleaming Tribute pouch into the Treasury (+5 Authority, -5 Stress)!`,
+        'good',
+      );
+    } else if (fanProf.statArchetype === 'colossus' || entityHasAbility(fan, 'vigilance')) {
+      state.authority = clamp(state.authority + 4, 0, 100);
+      state.plots.forEach((p) => {
+        p.progress = Math.max(0, p.progress - 14);
+      });
+      logChronicle(
+        state,
+        `Loyal sentinel ${fan.name} stood towering watch outside the Throne Room (+4 Authority, deterred plots!).`,
+        'good',
+      );
+    } else {
+      state.authority = clamp(state.authority + 4, 0, 100);
+      state.stress = clamp(state.stress - 6, 0, 100);
+      logChronicle(
+        state,
+        `Devoted minion ${fan.name} brewed you artisanal mana-espresso (+4 Authority, -6 Stress).`,
+        'good',
+      );
+    }
   }
 
-  // 5. Hostile Minions Hatch or Advance Plots!
+  // 5. Hostile Minions Hatch or Advance Plots (flavored by creature abilities!)
   const hostile = active.filter((m) => computeOpinion(m, state.commander, state).score <= -35);
   state.plots = state.plots.filter((p) => {
     const leader = state.minions.find((m) => m.id === p.leaderId);
@@ -327,13 +451,22 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
   if (hostile.length > 0 && state.plots.length < 2 && Math.random() < 0.65) {
     const candidate = hostile.find((h) => !state.plots.some((p) => p.leaderId === h.id));
     if (candidate) {
-      const plotTitles = [
-        'The "Rule 0" Intervention',
-        'Plot to Tuck Commander to the Bottom of the Library',
-        'Petition to Swap Commanders',
-        'Great Mana-Rock Strike',
-      ];
-      const title = plotTitles[Math.floor(Math.random() * plotTitles.length)];
+      let title: string;
+      if (entityHasAbility(candidate, 'tax_stax')) {
+        title = 'The Unauthorized Hallway Tollbooth Coup';
+      } else if (entityHasAbility(candidate, 'graveyard_recursion') || entityHasAbility(candidate, 'death_trigger')) {
+        title = 'The Great Crypts Walkout';
+      } else if (entityHasAbility(candidate, 'flying')) {
+        title = 'The Battlement Protest Leaflet Drop';
+      } else {
+        const plotTitles = [
+          'The "Rule 0" Intervention',
+          'Plot to Tuck Commander to the Bottom of the Library',
+          'Petition to Swap Commanders',
+          'Great Mana-Rock Strike',
+        ];
+        title = plotTitles[Math.floor(Math.random() * plotTitles.length)];
+      }
       state.plots.push({ id: `plt_${Date.now()}`, leaderId: candidate.id, title, progress: 30 });
       logChronicle(state, `Whispered intrigue: ${candidate.name} started "${title}"!`, 'bad');
     }
@@ -380,10 +513,14 @@ export function performMinionAction(
 
   const cStats = getEffectiveStats(state.commander);
   const mStats = getEffectiveStats(m);
+  const cProfile = getEntityProfile(state.commander);
+  const mProfile = getEntityProfile(m);
   const cHas = (t: string) =>
     state.commander.permTraits.includes(t) ||
     state.commander.tempTraits.some((x) => x.id === t);
   const mHas = (t: string) => m.permTraits.includes(t);
+  const cAb = (tag: (typeof cProfile.abilityTags)[number]) => cProfile.abilityTags.includes(tag);
+  const mAb = (tag: (typeof mProfile.abilityTags)[number]) => mProfile.abilityTags.includes(tag);
   const cmdrPT = `${cStats.power.total}/${cStats.toughness.total}`;
   const minionPT = `${mStats.power.total}/${mStats.toughness.total}`;
   state.ap--;
@@ -397,7 +534,29 @@ export function performMinionAction(
       (cHas('dramatic') || cHas('generous') || cHas('honest') || cHas('inspiring_aura') ? 2 : 0) -
       (cHas('arrogant') || cHas('rhystic_cursed') ? 2 : 0);
     const roll = cStats.toughness.total + socialBonus + Math.floor(Math.random() * 5);
-    if (mHas('stoic') && roll < 7) {
+
+    if (mAb('haste') && !mHas('stoic')) {
+      addMemory(m, 'Speed-ran banter with Commander', 16, 4);
+      state.stress = clamp(state.stress - 5, 0, 100);
+      msg = `Because ${m.name} has Haste, they interrupt your punchline halfway through, finish the joke faster, and already sprint off toward Combat! (+16 Opinion, -5 Stress)`;
+      tone = 'good';
+    } else if (mAb('vigilance')) {
+      addMemory(m, 'Bonded while standing courtyard watch', 14, 4);
+      state.authority = clamp(state.authority + 3, 0, 100);
+      state.stress = clamp(state.stress - 4, 0, 100);
+      msg = `${m.name} insists on standing rigid Vigilance watch the entire time you chat—never untapping their gaze from the battlements, yet smiling warmly at your stories. (+14 Opinion, +3 Authority)`;
+      tone = 'good';
+    } else if (mAb('card_draw') || mAb('etb_value')) {
+      const gain = 18;
+      addMemory(m, 'Grand Library trivia & dramatic banter', gain, 5);
+      state.stress = clamp(state.stress - 7, 0, 100);
+      msg = `${m.name} turns casual small talk into ${
+        mAb('card_draw')
+          ? 'a lively Grand Library trivia duel over arcane scrolls'
+          : 'a grand theatrical entrance with bonus value triggers'
+      }. Both of you leave grinning! (+${gain} Opinion, -7 Stress)`;
+      tone = 'good';
+    } else if (mHas('stoic') && roll < 7) {
       addMemory(m, 'Annoying small talk', -10, 4);
       msg = `You crack your best mana-curve joke to ${m.name}. Because they are Stoic, they stare silently for ten seconds and say "Pass priority." (-10 Opinion)`;
       tone = 'warn';
@@ -420,6 +579,17 @@ export function performMinionAction(
         mHas('honest') ? 'Honest' : 'Pious'
       }, they loudly denounce you in front of the entire deck! (-20 Opinion, +8 Stress)`;
       tone = 'bad';
+    } else if (mAb('tax_stax')) {
+      addMemory(m, 'Paid my mandatory toll on time', 16, 4);
+      state.authority = clamp(state.authority + 3, 0, 100);
+      msg = `${m.name} doesn't even treat your Treasury gift as a bribe—they stamp it "LEGAL {1} TOLL PAID" and give you an approving nod. (+16 Opinion, +3 Authority)`;
+      tone = 'good';
+    } else if (mAb('mana_dork') || mAb('treasure_maker')) {
+      const gain = mAb('treasure_maker') ? 24 : 16;
+      addMemory(m, 'Negotiated a sharp Treasury exchange rate', gain, 5);
+      addTempTrait(m, 'drunk_on_treasure', 3);
+      msg = `${m.name} weighs your Treasure pouch with professional scrutiny, critiques your mana-to-gold exchange rate, and negotiates an extra {1} tip before grinning widely. (+${gain} Opinion)`;
+      tone = 'good';
     } else if (
       mHas('greedy') ||
       mHas('scheming') ||
@@ -438,7 +608,38 @@ export function performMinionAction(
       tone = 'good';
     }
   } else if (actionType === 'spar') {
-    if (mHas('pacifist') || mHas('feeble')) {
+    if (mAb('deathtouch')) {
+      addMemory(m, 'Respected my deadly edge in a spar!', 16, 5);
+      state.stress = clamp(state.stress + 6, 0, 100);
+      msg = `Even at ${minionPT}, ${m.name} flashes a lethal Deathtouch blade! Your ${cmdrPT} frame freezes mid-swing and cautiously calls it a respectful draw. (+16 Opinion, +6 Stress)`;
+      tone = 'warn';
+    } else if (mAb('flying') && !cAb('flying') && !cAb('reach')) {
+      addMemory(m, 'Taunted Commander from the rafters', 10, 4);
+      addTempTrait(m, 'vibing', 2);
+      msg = `${m.name} spreads their wings and hovers twenty feet above the training yard rafters, happily pelting your groundbound ${cmdrPT} frame with acorns! (+10 Opinion)`;
+      tone = 'warn';
+    } else if (mAb('defender') || mProfile.statArchetype === 'wall_defender') {
+      addMemory(m, 'Immovable Wall spar session', 14, 4);
+      addTempTrait(state.commander, 'tapped_out', 2);
+      msg = `${m.name} (${minionPT}) plants their Defender shield and refuses to swing back—calmly stonewalling every single hit until you collapse winded on the cobblestones! (+14 Opinion, Tapped Out)`;
+      tone = 'neutral';
+    } else if (mAb('indestructible')) {
+      addMemory(m, 'Shrugged off Commander\'s best shot', 18, 5);
+      state.authority = clamp(state.authority + 3, 0, 100);
+      msg = `You unleash your hardest ${cmdrPT} strike—and ${m.name} doesn't even blink thanks to Indestructible! They dust off their shoulder with a proud chuckle. (+18 Opinion, +3 Authority)`;
+      tone = 'good';
+    } else if (mAb('first_strike') || mAb('double_strike')) {
+      const strikeLabel = mAb('double_strike') ? 'Double Strike' : 'First Strike';
+      addMemory(m, `Showed off my ${strikeLabel} speed`, 16, 4);
+      state.authority = clamp(state.authority + 3, 0, 100);
+      msg = `Before you even draw your practice sword, ${m.name}'s ${strikeLabel} lands a lightning-quick wooden tap on your helmet! The training yard bursts into applause. (+16 Opinion, +3 Authority)`;
+      tone = 'good';
+    } else if (mAb('trample') || mProfile.statArchetype === 'colossus') {
+      addMemory(m, 'Glorious hedge-flattening spar!', 20, 5);
+      state.authority = clamp(state.authority + 5, 0, 100);
+      msg = `Your bout with ${m.name} (${minionPT}) turns into a thunderous Trample rampage that flattens three castle hedges and wins massive courtyard respect! (+20 Opinion, +5 Authority)`;
+      tone = 'good';
+    } else if (mHas('pacifist') || mHas('feeble')) {
       addMemory(m, 'Bullied me into sparring', -18, 5);
       addTempTrait(m, 'tapped_out', 2);
       msg = `You challenge ${m.name} to a friendly courtyard brawl. Because they are ${
@@ -473,6 +674,24 @@ export function performMinionAction(
       addMemory(m, 'Out-schemed my plot (respect)', 10, 4);
       state.authority = clamp(state.authority + 8, 0, 100);
       msg = `You slide a folder of hilarious dirt across the table and dismantle ${m.name}'s "${plot.title}" on the spot! (+8 Authority, Plot foiled!)`;
+      tone = 'good';
+    } else if (mAb('hexproof') || mAb('shroud')) {
+      const kw = mAb('shroud') ? 'Shroud' : 'Hexproof';
+      addMemory(m, `Deflected nosy gossip with ${kw}`, 6, 3);
+      msg = `You try to pry court secrets out of ${m.name}, but ${kw} kicks in: "Sorry boss—target creature cannot be targeted by nosy gossip!" (+6 Opinion)`;
+      tone = 'neutral';
+    } else if (mAb('ward')) {
+      addMemory(m, 'Paid my Ward fee for juicy gossip', 16, 5);
+      state.stress = clamp(state.stress + 6, 0, 100);
+      state.authority = clamp(state.authority + 4, 0, 100);
+      msg = `${m.name}'s Ward makes you pay a small {2} tea-and-favor concession first—then they spill priceless Great Hall gossip! (+16 Opinion, +4 Authority, +6 Stress)`;
+      tone = 'good';
+    } else if (mAb('flash') || mAb('scry_surveil')) {
+      addMemory(m, 'Already saw that rumor coming!', 18, 5);
+      state.authority = clamp(state.authority + 4, 0, 100);
+      msg = `Before you even finish whispering, ${m.name} (${
+        mAb('flash') ? 'Flash' : 'Scry/Surveil'
+      }) finishes your sentence with three fresher rumors from the top of the library! (+18 Opinion, +4 Authority)`;
       tone = 'good';
     } else if (mHas('honest') || mHas('loyal')) {
       addMemory(m, 'Shady gossip attempt', -16, 4);
@@ -512,13 +731,40 @@ export function assignRole(
   }
   m.role = role;
 
-  const roleLabels: Record<string, string> = {
-    lieutenant: `appointed ${m.name} as Right-Hand Lieutenant! Ambitious minions eye the badge enviously.`,
-    jester: `named ${m.name} the Official Court Jester!`,
-    clamp_volunteer: `designated ${m.name} as the Official Skullclamp Volunteer. They look deeply betrayed.`,
-    none: `relieved ${m.name} of their court duties.`,
-  };
-  const msg = `${state.commander.name} ${roleLabels[role ?? 'none']}`;
+  const profile = getEntityProfile(m);
+  const effStats = getEffectiveStats(m);
+  const hasAb = (tag: (typeof profile.abilityTags)[number]) => profile.abilityTags.includes(tag);
+
+  let detail = `relieved ${m.name} of their court duties.`;
+  if (role === 'lieutenant') {
+    if (hasAb('lord_buffer') || hasAb('vigilance') || profile.statArchetype === 'colossus') {
+      detail = `appointed ${m.name} as Right-Hand Lieutenant! They immediately begin drilling the courtyard watch with booming confidence.`;
+    } else if (profile.statArchetype === 'wall_defender' || effStats.power.total === 0) {
+      detail = `appointed ${m.name} (${effStats.power.total}/${effStats.toughness.total}) as Right-Hand Lieutenant—strictly for administrative oversight and clipboard defense.`;
+    } else {
+      detail = `appointed ${m.name} as Right-Hand Lieutenant! Ambitious minions eye the badge enviously.`;
+    }
+  } else if (role === 'jester') {
+    if (hasAb('deathtouch') || hasAb('menace')) {
+      detail = `named ${m.name} Official Court Jester! The Great Hall laughs very nervously at every single punchline.`;
+    } else if (hasAb('flash') || hasAb('token_maker')) {
+      detail = `named ${m.name} Official Court Jester! Surprise comedic timing and flying props steal the show immediately.`;
+    } else {
+      detail = `named ${m.name} the Official Court Jester!`;
+    }
+  } else if (role === 'clamp_volunteer') {
+    if (hasAb('death_trigger') || hasAb('graveyard_recursion') || m.permTraits.includes('undying')) {
+      detail = `designated ${m.name} as Official Skullclamp Volunteer. They grin darkly: "Honestly? Free value from the Crypts."`;
+    } else if (hasAb('indestructible') || effStats.toughness.total >= 4) {
+      detail = `designated ${m.name} as Official Skullclamp Volunteer. Unbothered by +1/-1, they tilt the metal helmet like a jaunty hat.`;
+    } else if (effStats.toughness.total <= 1) {
+      detail = `designated fragile 1-toughness ${m.name} as Official Skullclamp Volunteer! They gasp in sheer mortal terror.`;
+    } else {
+      detail = `designated ${m.name} as the Official Skullclamp Volunteer. They look deeply betrayed.`;
+    }
+  }
+
+  const msg = `${state.commander.name} ${detail}`;
 
   if (role === 'lieutenant') {
     state.minions
@@ -526,8 +772,11 @@ export function assignRole(
       .forEach((o) => addMemory(o, 'Jealous of new Lieutenant', -10, 4));
   }
 
-  const tone: ActionResult['tone'] = role === 'clamp_volunteer' ? 'warn' : 'good';
-  logChronicle(state, msg, role === 'clamp_volunteer' ? 'warn' : 'neutral');
+  const tone: ActionResult['tone'] =
+    role === 'clamp_volunteer' && !hasAb('death_trigger') && !hasAb('graveyard_recursion')
+      ? 'warn'
+      : 'good';
+  logChronicle(state, msg, tone === 'warn' ? 'warn' : 'neutral');
   return { message: msg, tone };
 }
 

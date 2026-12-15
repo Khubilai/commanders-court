@@ -71,6 +71,11 @@ function cloneEntity(ent: Entity): Entity {
     artUrl: ent.artUrl ?? null,
     imageUrl: ent.imageUrl ?? null,
     manaCost: ent.manaCost ?? null,
+    cmc: typeof ent.cmc === 'number' && Number.isFinite(ent.cmc) ? ent.cmc : null,
+    oracleText: typeof ent.oracleText === 'string' ? ent.oracleText : null,
+    keywords: Array.isArray(ent.keywords) ? ent.keywords.filter((k) => typeof k === 'string') : undefined,
+    abilityTags: Array.isArray(ent.abilityTags) ? [...ent.abilityTags] : undefined,
+    statArchetype: ent.statArchetype ?? null,
     baseStats: {
       power: typeof ent.baseStats?.power === 'number' ? ent.baseStats.power : 2,
       toughness: typeof ent.baseStats?.toughness === 'number' ? ent.baseStats.toughness : 2,

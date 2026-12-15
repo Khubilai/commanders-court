@@ -1,10 +1,13 @@
 import { resolveCastleWing } from '../classifier.js';
+import { getEntityProfile } from '../creatureProfile.js';
 import { TRAITS } from '../data/traits.js';
 import { computeOpinion, computePairOpinion } from '../opinion.js';
 import type {
   CastleFlagValue,
   CastleWing,
   CastleWingMeta,
+  CreatureAbilityTag,
+  CreatureStatArchetype,
   Entity,
   EventBuildContext,
   EventChoice,
@@ -101,30 +104,59 @@ export const CASTLE_WINGS: Record<CastleWing, CastleWingMeta> = {
   },
 };
 
-export function pickMinionsForEvent(state: GameState, count = 2, preferHostile = false): Entity[] {
-  const active = state.minions.filter((m) => !m.sideboarded);
-  if (active.length === 0) return [];
-  const sorted = [...active].sort((a, b) => {
-    const oa = computeOpinion(a, state.commander, state).score;
-    const ob = computeOpinion(b, state.commander, state).score;
-    return preferHostile ? oa - ob : Math.random() - 0.5;
-  });
-  const picked: Entity[] = [];
-  if (preferHostile && sorted.length > 0) {
-    picked.push(sorted[0]);
-    const rest = sorted.slice(1).sort(() => Math.random() - 0.5);
-    while (picked.length < count && rest.length) {
-      const next = rest.shift();
-      if (next) picked.push(next);
-    }
-  } else {
-    const shuffled = [...active].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, Math.min(count, shuffled.length));
-  }
-  return picked;
+export interface MinionPickCriteria {
+  preferAbilities?: CreatureAbilityTag[];
+  preferArchetypes?: CreatureStatArchetype[];
 }
 
-export function resolveEventCast(ctx: EventBuildContext): {
+function matchesMinionCriteria(entity: Entity, criteria?: MinionPickCriteria): boolean {
+  if (!criteria) return false;
+  const profile = getEntityProfile(entity);
+  if (
+    criteria.preferAbilities?.length &&
+    criteria.preferAbilities.some((tag) => profile.abilityTags.includes(tag))
+  ) {
+    return true;
+  }
+  if (
+    criteria.preferArchetypes?.length &&
+    criteria.preferArchetypes.includes(profile.statArchetype)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function pickMinionsForEvent(
+  state: GameState,
+  count = 2,
+  preferHostile = false,
+  criteria?: MinionPickCriteria,
+): Entity[] {
+  const active = state.minions.filter((m) => !m.sideboarded);
+  if (active.length === 0) return [];
+
+  const matched = criteria ? active.filter((m) => matchesMinionCriteria(m, criteria)) : [];
+  const unmatched = criteria ? active.filter((m) => !matchesMinionCriteria(m, criteria)) : active;
+
+  const sortPool = (pool: Entity[]) =>
+    [...pool].sort((a, b) => {
+      if (preferHostile) {
+        const oa = computeOpinion(a, state.commander, state).score;
+        const ob = computeOpinion(b, state.commander, state).score;
+        return oa - ob;
+      }
+      return Math.random() - 0.5;
+    });
+
+  const ordered = [...sortPool(matched), ...sortPool(unmatched)];
+  return ordered.slice(0, Math.min(count, ordered.length));
+}
+
+export function resolveEventCast(
+  ctx: EventBuildContext,
+  criteria?: MinionPickCriteria,
+): {
   m1: Entity | undefined;
   m2: Entity | undefined;
   m1Name: string;
@@ -133,7 +165,7 @@ export function resolveEventCast(ctx: EventBuildContext): {
   let m1 = ctx.m1;
   let m2 = ctx.m2;
   if (!m1 && !m2) {
-    const picked = pickMinionsForEvent(ctx.state, 2, Math.random() < 0.35);
+    const picked = pickMinionsForEvent(ctx.state, 2, Math.random() < 0.35, criteria);
     m1 = picked[0];
     m2 = picked[1];
   } else if (!m2) {

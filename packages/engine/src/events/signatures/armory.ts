@@ -25,7 +25,10 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
       const spell = ctx.spell!;
       const cmdr = state.commander;
       const clampVol = state.minions.find((m) => !m.sideboarded && m.role === 'clamp_volunteer');
-      const { m1, m2, m1Name, m2Name } = resolveEventCast(ctx);
+      const { m1, m2, m1Name, m2Name } = resolveEventCast(ctx, {
+        preferArchetypes: ['fragile_one_toughness'],
+        preferAbilities: ['death_trigger'],
+      });
       const target = clampVol || m1;
       const tName = target ? target.name : m1Name;
       const wing = getSpellWing(spell);

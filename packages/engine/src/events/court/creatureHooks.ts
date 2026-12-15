@@ -1,3 +1,4 @@
+import { entityHasAbility } from '../../creatureProfile.js';
 import { addMemory, addTempTrait } from '../../mutations.js';
 import { computeOpinion } from '../../opinion.js';
 import { clamp } from '../../utils.js';
@@ -45,6 +46,19 @@ export const CREATURE_HOOK_EVENTS: EventDefinition[] = [
       const other = state.minions.find((m) => !m.sideboarded && m.id !== fan?.id);
       const fName = fan ? fan.name : 'a devoted minion';
       const spell = getFallbackSpellCard(state, 'great_hall');
+
+      let giftFlavor = 'artisanal mana-espresso and a hand-calligraphed ode to your mana curve';
+      if (fan) {
+        if (entityHasAbility(fan, 'treasure_maker')) {
+          giftFlavor = 'a gleaming Treasury satchel of freshly minted Treasure tokens';
+        } else if (entityHasAbility(fan, 'card_draw')) {
+          giftFlavor = 'a rare illuminated scroll pulled straight from the Grand Library';
+        } else if (entityHasAbility(fan, 'flying')) {
+          giftFlavor = 'aerial scouting charts drawn from atop the highest castle battlements';
+        } else if (entityHasAbility(fan, 'mana_dork')) {
+          giftFlavor = 'double-shot turn-one mana-espresso tapped fresh at dawn';
+        }
+      }
 
       const choices: EventChoice[] = [
         {
@@ -99,7 +113,7 @@ export const CREATURE_HOOK_EVENTS: EventDefinition[] = [
         m1: fan,
         m2: other,
         headline: `Devoted Tribute from ${fName}`,
-        body: `Absolutely beaming with loyalty, ${fName} approaches the dais carrying a freshly polished tribute basket—complete with artisanal mana-espresso and a hand-calligraphed ode to your mana curve.`,
+        body: `Absolutely beaming with loyalty, ${fName} approaches the dais carrying a freshly polished tribute basket—complete with ${giftFlavor}.`,
         choices: injectCommanderBonusChoice(state, spell, choices, { m1: fan, m2: other }),
       };
     },
@@ -119,6 +133,19 @@ export const CREATURE_HOOK_EVENTS: EventDefinition[] = [
       const other = state.minions.find((m) => !m.sideboarded && m.id !== critic?.id);
       const cName = critic ? critic.name : 'a furious minion';
       const spell = getFallbackSpellCard(state, 'great_hall');
+
+      let complaintFlavor = 'doing all the heavy lifting in this 99';
+      if (critic) {
+        if (entityHasAbility(critic, 'mana_dork')) {
+          complaintFlavor = 'getting tapped sideways every single turn since Turn 1 with zero overtime pay';
+        } else if (entityHasAbility(critic, 'death_trigger') || entityHasAbility(critic, 'graveyard_recursion')) {
+          complaintFlavor = 'being treated like disposable Crypt fodder for your Aristocrats loops';
+        } else if (entityHasAbility(critic, 'deathtouch')) {
+          complaintFlavor = 'having to chump-block giant dragons just because they have Deathtouch';
+        } else if (entityHasAbility(critic, 'defender')) {
+          complaintFlavor = 'standing motionless at the drawbridge while everyone else goes on adventures';
+        }
+      }
 
       const choices: EventChoice[] = [
         {
@@ -170,7 +197,7 @@ export const CREATURE_HOOK_EVENTS: EventDefinition[] = [
         m1: critic,
         m2: other,
         headline: `Public Grievance: ${cName} Calls Out the Throne`,
-        body: `Fed up with recent rulings, ${cName} slaps a crumpled list of complaints right onto the Great Hall banquet table and demands to know why they're doing all the heavy lifting in this 99.`,
+        body: `Fed up with recent rulings, ${cName} slaps a crumpled list of complaints right onto the Great Hall banquet table and demands to know why they're ${complaintFlavor}.`,
         choices: injectCommanderBonusChoice(state, spell, choices, { m1: critic, m2: other }),
       };
     },

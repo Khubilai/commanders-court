@@ -129,12 +129,68 @@ export interface Memory {
   turns: number;
 }
 
+export type CreatureAbilityTag =
+  // Evergreen / combat keywords
+  | 'flying'
+  | 'deathtouch'
+  | 'lifelink'
+  | 'haste'
+  | 'vigilance'
+  | 'trample'
+  | 'first_strike'
+  | 'double_strike'
+  | 'menace'
+  | 'reach'
+  | 'defender'
+  | 'hexproof'
+  | 'shroud'
+  | 'ward'
+  | 'indestructible'
+  | 'flash'
+  // Oracle-text functional roles
+  | 'mana_dork'
+  | 'treasure_maker'
+  | 'card_draw'
+  | 'scry_surveil'
+  | 'token_maker'
+  | 'sac_outlet'
+  | 'death_trigger'
+  | 'etb_value'
+  | 'graveyard_recursion'
+  | 'lifegain_drain'
+  | 'lord_buffer'
+  | 'counters_matter'
+  | 'pinger_burn'
+  | 'tax_stax'
+  | 'theft_mill';
+
+export type CreatureStatArchetype =
+  | 'variable_pt'
+  | 'wall_defender'
+  | 'colossus'
+  | 'glass_cannon'
+  | 'fragile_one_toughness'
+  | 'small_fry'
+  | 'overcosted_bomb'
+  | 'cheap_engine'
+  | 'balanced';
+
+export interface CreatureProfile {
+  keywords: string[];
+  abilityTags: CreatureAbilityTag[];
+  statArchetype: CreatureStatArchetype;
+  cmc: number | null;
+}
+
 export interface CardDbEntry {
   cat: CardCategory;
   colors: ManaColor[];
   types: string;
   cmdr?: boolean;
   manaCost?: string | null;
+  cmc?: number | null;
+  oracleText?: string | null;
+  keywords?: string[];
   stats?: Stats;
   printedPower?: string | null;
   printedToughness?: string | null;
@@ -154,10 +210,15 @@ export interface ClassifiedCard {
   artUrl: string | null;
   imageUrl?: string | null;
   manaCost?: string | null;
+  cmc?: number | null;
+  oracleText?: string | null;
+  keywords?: string[];
   stats: Stats | null;
   printedPower?: string | null;
   printedToughness?: string | null;
   traits: string[] | null;
+  abilityTags?: CreatureAbilityTag[];
+  statArchetype?: CreatureStatArchetype | null;
   wing?: CastleWing;
   functionTags?: CardFunctionTag[];
 }
@@ -183,6 +244,8 @@ export interface ScryfallCardData {
   name: string;
   type_line?: string;
   mana_cost?: string;
+  cmc?: number;
+  keywords?: string[];
   color_identity?: string[];
   colors?: string[];
   power?: string;
@@ -200,6 +263,11 @@ export interface Entity {
   artUrl: string | null;
   imageUrl: string | null;
   manaCost: string | null;
+  cmc?: number | null;
+  oracleText?: string | null;
+  keywords?: string[];
+  abilityTags?: CreatureAbilityTag[];
+  statArchetype?: CreatureStatArchetype | null;
   baseStats: Stats;
   printedPower?: string | null;
   printedToughness?: string | null;
