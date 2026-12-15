@@ -1,3 +1,4 @@
+import { getEntityProfile } from '../creatureProfile.js';
 import { addMemory, addTempTrait } from '../mutations.js';
 import { getEffectiveStats } from '../opinion.js';
 import { clamp } from '../utils.js';
@@ -10,7 +11,7 @@ import {
   stressDeltaFor,
 } from './helpers.js';
 
-export type BonusChoiceKind = 'synergy' | 'trait' | 'color' | 'stat';
+export type BonusChoiceKind = 'synergy' | 'trait' | 'ability' | 'color' | 'stat';
 
 export interface BonusChoiceContext {
   state: GameState;
@@ -597,10 +598,176 @@ function buildCommanderStatCandidates(ctx: BonusChoiceContext): BonusChoiceCandi
   ];
 }
 
+function buildCommanderAbilityCandidates(ctx: BonusChoiceContext): BonusChoiceCandidate[] {
+  const { state, spell, m1 } = ctx;
+  const cmdr = state.commander;
+  const profile = getEntityProfile(cmdr);
+  const hasAb = (tag: (typeof profile.abilityTags)[number]) => profile.abilityTags.includes(tag);
+  const m1Name = m1 ? m1.name : 'your nearest courtier';
+  const out: BonusChoiceCandidate[] = [];
+
+  if (hasAb('flying')) {
+    out.push({
+      id: 'ability_flying',
+      kind: 'ability',
+      weight: 2.3,
+      choice: {
+        special: 'Flying',
+        label: `Swoop down from the castle battlements to resolve ${spell.name} from high ground`,
+        sub: 'Aerial clout! +8 Authority, -8 Stress, Flying minions cheer (+12 Opinion).',
+        tags: ['bold'],
+        stressDelta: stressDeltaFor(cmdr, ['bold']) - 8,
+        run: () => {
+          state.authority = clamp(state.authority + 8, 0, 100);
+          state.minions
+            .filter((m) => !m.sideboarded && getEntityProfile(m).abilityTags.includes('flying'))
+            .forEach((m) => addMemory(m, `Dazzling Flying entrance during ${spell.name}!`, 12, 4));
+          return `You glide cleanly over the bickering groundbound crowd, settle ${spell.name} with effortless altitude, and perch dramatically on the chandelier.`;
+        },
+      },
+    });
+  }
+
+  if (hasAb('deathtouch')) {
+    out.push({
+      id: 'ability_deathtouch',
+      kind: 'ability',
+      weight: 2.3,
+      choice: {
+        special: 'Deathtouch',
+        label: `Rest one lethal Deathtouch finger on ${spell.name} until everyone backs down`,
+        sub: 'Instant intimidation! +9 Authority, gain Hexproof Ego (2t), slows active plots.',
+        tags: ['cruel', 'cautious'],
+        stressDelta: stressDeltaFor(cmdr, ['cruel', 'cautious']),
+        run: () => {
+          state.authority = clamp(state.authority + 9, 0, 100);
+          addTempTrait(cmdr, 'hexproof_ego', 2);
+          state.plots.forEach((p) => {
+            p.progress = Math.max(0, p.progress - 12);
+          });
+          return `You don't even raise your voice—just tap one venomous fingertip beside ${spell.name}. ${m1Name} immediately decides they have zero objections.`;
+        },
+      },
+    });
+  }
+
+  if (hasAb('mana_dork')) {
+    out.push({
+      id: 'ability_mana_dork',
+      kind: 'ability',
+      weight: 2.3,
+      choice: {
+        special: 'Mana Dork',
+        label: `Tap yourself early to bankroll ${spell.name} with spare {2} mana`,
+        sub: 'Pure ramp work ethic! -8 Stress, +6 Authority, all active minions respect the hustle (+8 Opinion).',
+        tags: ['humble', 'generous'],
+        stressDelta: stressDeltaFor(cmdr, ['humble', 'generous']) - 8,
+        run: () => {
+          state.authority = clamp(state.authority + 6, 0, 100);
+          state.minions
+            .filter((m) => !m.sideboarded)
+            .forEach((m) => addMemory(m, `Sovereign tapped for mana themselves!`, 8, 4));
+          return `You roll up your sleeves, tap sideways for pure mana, and pay ${spell.name} out of pocket. The entire 99 applauds your blue-collar leadership.`;
+        },
+      },
+    });
+  }
+
+  if (hasAb('sac_outlet')) {
+    out.push({
+      id: 'ability_sac_outlet',
+      kind: 'ability',
+      weight: 2.3,
+      choice: {
+        special: 'Sac Outlet',
+        label: `Casually glance toward your Sac Outlet until ${spell.name} resolves cleanly`,
+        sub: 'Aristocrats energy! +9 Authority, Sadistic/Death-Trigger minions grin (+12 Opinion).',
+        tags: ['cruel', 'scheming'],
+        stressDelta: stressDeltaFor(cmdr, ['cruel', 'scheming']),
+        run: () => {
+          state.authority = clamp(state.authority + 9, 0, 100);
+          state.minions
+            .filter(
+              (m) =>
+                !m.sideboarded &&
+                (m.permTraits.includes('sadistic') ||
+                  getEntityProfile(m).abilityTags.includes('death_trigger')),
+            )
+            .forEach((m) => addMemory(m, `Peak Aristocrats leverage on ${spell.name}`, 12, 4));
+          return `Nobody wants to be sacrificed at instant speed. ${spell.name} settles in record time with zero backtalk.`;
+        },
+      },
+    });
+  }
+
+  if (hasAb('indestructible')) {
+    out.push({
+      id: 'ability_indestructible',
+      kind: 'ability',
+      weight: 2.3,
+      choice: {
+        special: 'Indestructible',
+        label: `Walk straight through ${spell.name} completely unbothered`,
+        sub: 'Unshakeable! -12 Stress, +8 Authority, gain Unbothered & Vibing (3t).',
+        tags: ['bold', 'cautious'],
+        stressDelta: -12,
+        run: () => {
+          addTempTrait(cmdr, 'vibing', 3);
+          state.authority = clamp(state.authority + 8, 0, 100);
+          return `Sparks, explosions, and court drama bounce harmlessly off your Indestructible frame. ${m1Name} stares in jealous awe.`;
+        },
+      },
+    });
+  }
+
+  if (hasAb('token_maker')) {
+    out.push({
+      id: 'ability_token_maker',
+      kind: 'ability',
+      weight: 2.2,
+      choice: {
+        special: 'Token Maker',
+        label: `Summon a helpful swarm of 1/1 tokens to clean up ${spell.name}`,
+        sub: 'Go wide! -10 Stress, +6 Authority, ${m1Name} laughs (+12 Opinion).',
+        tags: ['chaotic', 'generous'],
+        stressDelta: stressDeltaFor(cmdr, ['chaotic', 'generous']) - 10,
+        run: () => {
+          state.authority = clamp(state.authority + 6, 0, 100);
+          if (m1) addMemory(m1, `Swarmed ${spell.name} with tiny helpers!`, 12, 4);
+          return `Twenty tiny tokens burst out of the cupboards carrying mops and clipboards, solving ${spell.name} in under a minute.`;
+        },
+      },
+    });
+  }
+
+  if (hasAb('card_draw')) {
+    out.push({
+      id: 'ability_card_draw',
+      kind: 'ability',
+      weight: 2.2,
+      choice: {
+        special: 'Card Draw',
+        label: `Out-value ${spell.name} by pulling three fresh scrolls from the Grand Library`,
+        sub: 'Pure card advantage! +7 Authority, -8 Stress, gain Main Character Aura (2t).',
+        tags: ['cautious', 'ambitious'],
+        stressDelta: stressDeltaFor(cmdr, ['cautious', 'ambitious']) - 8,
+        run: () => {
+          addTempTrait(cmdr, 'inspiring_aura', 2);
+          state.authority = clamp(state.authority + 7, 0, 100);
+          return `Why panic over ${spell.name} when your hand is overflowing with answers from the Grand Library?`;
+        },
+      },
+    });
+  }
+
+  return out;
+}
+
 export function collectBonusChoices(ctx: BonusChoiceContext): BonusChoiceCandidate[] {
   return [
     ...buildCrossCardSynergyCandidates(ctx),
     ...buildCommanderTraitCandidates(ctx),
+    ...buildCommanderAbilityCandidates(ctx),
     ...buildColorIdentityCandidates(ctx),
     ...buildCommanderStatCandidates(ctx),
   ];

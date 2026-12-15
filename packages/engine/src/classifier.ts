@@ -1,3 +1,4 @@
+import { computeCreatureProfile, parseCmcFromManaCost } from './creatureProfile.js';
 import { CARD_DB } from './data/cards.js';
 import { PERM_TRAIT_POOL, TRAITS } from './data/traits.js';
 import { capitalize, hashStr, seededPick } from './utils.js';
@@ -112,13 +113,13 @@ export function buildProceduralStatsAndTraits(
   toughness: string | null = null,
   oracle = '',
   seedTraits: string[] = [],
+  rawKeywords: string[] = [],
+  cmc: number | null = null,
 ): { stats: Stats; traits: string[] } {
-  void colors;
   const seed = hashStr(name.toLowerCase());
   const pNum = parsePTValue(power);
   const tNum = parsePTValue(toughness);
   const tl = (typeLine || '').toLowerCase();
-  const ox = (oracle || '').toLowerCase();
 
   let fallbackPower = 2 + (seed % 3); // 2..4
   let fallbackToughness = 2 + ((seed >>> 3) % 3); // 2..4
@@ -138,32 +139,96 @@ export function buildProceduralStatsAndTraits(
     toughness: tNum !== null ? Math.max(0, tNum) : fallbackToughness,
   };
 
+  const profile = computeCreatureProfile({
+    name,
+    types: typeLine,
+    stats,
+    printedPower: power,
+    printedToughness: toughness,
+    cmc,
+    oracleText: oracle,
+    keywords: rawKeywords,
+  });
+  const hasAbility = (tag: (typeof profile.abilityTags)[number]) =>
+    profile.abilityTags.includes(tag);
+  const isDeathtouch = hasAbility('deathtouch');
+
   const traits: string[] = [];
   const addTrait = (t?: string) => {
-    if (t && TRAITS[t] && !traits.includes(t)) traits.push(t);
+    if (!t || !TRAITS[t] || traits.includes(t)) return;
+    if (t === 'feeble' && isDeathtouch) return;
+    if (traits.some((existing) => areOppositeTraits(t, existing))) return;
+    traits.push(t);
   };
 
-  for (const [rx, , , tr] of CREATURE_KEYWORDS) {
-    if (rx.test(tl)) {
-      addTrait(tr[0]);
-      break;
+  // 1. Anchor strongly in MTG stats, evergreen keywords, and oracle abilities first!
+  if (hasAbility('defender') || profile.statArchetype === 'wall_defender') {
+    addTrait('stoic');
+    addTrait(colors.includes('W') || colors.includes('G') ? 'pacifist' : 'cautious');
+  }
+  if (isDeathtouch) {
+    addTrait(colors.includes('B') ? 'sadistic' : colors.includes('U') ? 'scheming' : 'cautious');
+  }
+  if (hasAbility('haste') || hasAbility('menace') || profile.statArchetype === 'glass_cannon') {
+    addTrait(hasAbility('menace') ? 'bloodthirsty' : 'reckless');
+  }
+  if (hasAbility('vigilance')) {
+    addTrait('loyal');
+    addTrait('stoic');
+  }
+  if (hasAbility('hexproof') || hasAbility('shroud') || hasAbility('ward')) {
+    addTrait('cautious');
+    addTrait('stoic');
+  }
+  if (hasAbility('flash')) {
+    addTrait('scheming');
+    addTrait('dramatic');
+  }
+  if (hasAbility('lifelink') || hasAbility('lifegain_drain')) {
+    if (colors.includes('B') && !colors.includes('W')) {
+      addTrait('bloodthirsty');
+      addTrait('dramatic');
+    } else {
+      addTrait('pious');
+      addTrait('generous');
+    }
+  }
+  if (hasAbility('indestructible') || hasAbility('graveyard_recursion')) {
+    addTrait('undying');
+    addTrait('stoic');
+  }
+  if (hasAbility('lord_buffer') || hasAbility('counters_matter')) {
+    addTrait('perfectionist');
+    addTrait('ambitious');
+  }
+  if (profile.statArchetype === 'variable_pt') {
+    addTrait('dramatic');
+    addTrait('ambitious');
+  }
+  if (hasAbility('treasure_maker')) addTrait('greedy');
+  if (hasAbility('sac_outlet') || hasAbility('death_trigger')) addTrait('sadistic');
+  if (hasAbility('token_maker')) addTrait('hive_minded');
+  if (profile.statArchetype === 'colossus' || (pNum !== null && pNum >= 6)) addTrait('colossal');
+  if (hasAbility('flying') && pNum !== null && pNum <= 1 && !isDeathtouch) addTrait('feeble');
+
+  // 2. Tribal / creature-noun & seed trait hints (still respecting opposites & Deathtouch guard)
+  if (traits.length < 2) {
+    for (const [rx, , , tr] of CREATURE_KEYWORDS) {
+      if (rx.test(tl)) {
+        addTrait(tr[0]);
+        break;
+      }
     }
   }
   seedTraits.forEach((t) => {
     if (traits.length < 2) addTrait(t);
   });
 
-  if (ox.includes('treasure') || ox.includes('add {')) addTrait('greedy');
-  if (ox.includes('sacrifice')) addTrait('sadistic');
-  if (ox.includes('flying') && pNum !== null && pNum <= 1) addTrait('feeble');
-  if (pNum !== null && pNum >= 6) addTrait('colossal');
-  if (ox.includes('graveyard')) addTrait('undying');
-  if (ox.includes('token')) addTrait('hive_minded');
-
+  // 3. Deterministic hash fallback if fewer than 2 traits were derived
   let tries = 0;
-  while (traits.length < 2 && tries < 20) {
+  while (traits.length < 2 && tries < 24) {
     const candidate = seededPick(PERM_TRAIT_POOL, seed, tries + 7);
-    if (!areOppositeTraits(candidate, traits[0])) addTrait(candidate);
+    addTrait(candidate);
     tries++;
   }
   if (typeLine.includes('Legendary') && traits.length < 3) {
@@ -172,7 +237,7 @@ export function buildProceduralStatsAndTraits(
       seed,
       19,
     );
-    if (!areOppositeTraits(third, traits[0]) && !areOppositeTraits(third, traits[1])) addTrait(third);
+    addTrait(third);
   }
   return { stats, traits: traits.slice(0, 3) };
 }
@@ -385,12 +450,20 @@ export function classifyCard(
       null;
     const manaCost =
       scryfallData.mana_cost || scryfallData.card_faces?.[0]?.mana_cost || null;
+    const cmc =
+      typeof scryfallData.cmc === 'number' && Number.isFinite(scryfallData.cmc)
+        ? scryfallData.cmc
+        : parseCmcFromManaCost(manaCost);
     const rawPower = scryfallData.power ?? scryfallData.card_faces?.[0]?.power ?? null;
     const rawToughness = scryfallData.toughness ?? scryfallData.card_faces?.[0]?.toughness ?? null;
     const parsedPower = parsePTValue(rawPower);
     const parsedToughness = parsePTValue(rawToughness);
     const oracleText = scryfallData.oracle_text || scryfallData.card_faces?.[0]?.oracle_text || '';
     const base = CARD_DB[key];
+    const rawKeywords = [
+      ...(Array.isArray(scryfallData.keywords) ? scryfallData.keywords : []),
+      ...(base?.keywords ?? []),
+    ];
     const generated = buildProceduralStatsAndTraits(
       cleanName,
       fullTl,
@@ -398,6 +471,9 @@ export function classifyCard(
       rawPower,
       rawToughness,
       oracleText,
+      [],
+      rawKeywords,
+      cmc,
     );
     const scryfallStats: Stats | null =
       parsedPower !== null && parsedToughness !== null
@@ -405,6 +481,25 @@ export function classifyCard(
         : null;
     const resolvedName = scryfallData.name || cleanName;
     const resolvedTypes = fullTl || (cat === 'creature' ? 'Creature' : capitalize(cat));
+    const resolvedStats =
+      cat === 'creature' ? (scryfallStats ?? (base?.stats ? { ...base.stats } : generated.stats)) : null;
+    const resolvedPrintedPower = cat === 'creature' ? (rawPower ?? base?.printedPower ?? null) : null;
+    const resolvedPrintedToughness =
+      cat === 'creature' ? (rawToughness ?? base?.printedToughness ?? null) : null;
+    const creatureProfile =
+      cat === 'creature'
+        ? computeCreatureProfile({
+            name: resolvedName,
+            types: resolvedTypes,
+            stats: resolvedStats,
+            printedPower: resolvedPrintedPower,
+            printedToughness: resolvedPrintedToughness,
+            manaCost,
+            cmc,
+            oracleText,
+            keywords: rawKeywords,
+          })
+        : null;
     const isCommanderHint = !!sectionHint && /commander/i.test(sectionHint);
     const wing = resolveCastleWing(cat, resolvedTypes, {
       isCommander: isCommanderHint,
@@ -422,10 +517,15 @@ export function classifyCard(
       artUrl,
       imageUrl,
       manaCost,
-      stats: cat === 'creature' ? (scryfallStats ?? (base?.stats ? { ...base.stats } : generated.stats)) : null,
-      printedPower: cat === 'creature' ? (rawPower ?? base?.printedPower ?? null) : null,
-      printedToughness: cat === 'creature' ? (rawToughness ?? base?.printedToughness ?? null) : null,
+      cmc: creatureProfile ? creatureProfile.cmc : cmc,
+      oracleText: oracleText || null,
+      keywords: creatureProfile ? creatureProfile.keywords : undefined,
+      stats: resolvedStats,
+      printedPower: resolvedPrintedPower,
+      printedToughness: resolvedPrintedToughness,
       traits: cat === 'creature' ? (base?.traits ? [...base.traits] : generated.traits) : null,
+      abilityTags: creatureProfile ? creatureProfile.abilityTags : undefined,
+      statArchetype: creatureProfile ? creatureProfile.statArchetype : null,
       wing,
       functionTags,
     };
@@ -443,7 +543,22 @@ export function classifyCard(
         sectionHint,
       });
     const functionTags =
-      entry.functionTags ?? deriveCardFunctionTags(cleanName, entry.cat, entry.types);
+      entry.functionTags ?? deriveCardFunctionTags(cleanName, entry.cat, entry.types, entry.oracleText || '');
+    const entryStats = entry.cat === 'creature' && entry.stats ? { ...entry.stats } : null;
+    const creatureProfile =
+      entry.cat === 'creature'
+        ? computeCreatureProfile({
+            name: cleanName,
+            types: entry.types,
+            stats: entryStats,
+            printedPower: entry.printedPower ?? null,
+            printedToughness: entry.printedToughness ?? null,
+            manaCost: entry.manaCost ?? null,
+            cmc: entry.cmc ?? null,
+            oracleText: entry.oracleText ?? null,
+            keywords: entry.keywords ?? null,
+          })
+        : null;
 
     return {
       name: cleanName,
@@ -454,10 +569,15 @@ export function classifyCard(
       artUrl: null,
       imageUrl: null,
       manaCost: entry.manaCost || null,
-      stats: entry.cat === 'creature' && entry.stats ? { ...entry.stats } : null,
+      cmc: creatureProfile ? creatureProfile.cmc : (entry.cmc ?? parseCmcFromManaCost(entry.manaCost)),
+      oracleText: entry.oracleText ?? null,
+      keywords: creatureProfile ? creatureProfile.keywords : undefined,
+      stats: entryStats,
       printedPower: entry.cat === 'creature' ? (entry.printedPower ?? null) : null,
       printedToughness: entry.cat === 'creature' ? (entry.printedToughness ?? null) : null,
       traits: entry.cat === 'creature' && entry.traits ? [...entry.traits] : null,
+      abilityTags: creatureProfile ? creatureProfile.abilityTags : undefined,
+      statArchetype: creatureProfile ? creatureProfile.statArchetype : null,
       wing,
       functionTags,
     };
@@ -519,6 +639,14 @@ export function classifyCard(
       : capitalize(cat);
 
   const generated = buildProceduralStatsAndTraits(cleanName, types, colors, null, null, '', suggestedTraits);
+  const creatureProfile =
+    cat === 'creature'
+      ? computeCreatureProfile({
+          name: cleanName,
+          types,
+          stats: generated.stats,
+        })
+      : null;
   const isCommanderHint = !!sectionHint && /commander/i.test(sectionHint);
   const wing = resolveCastleWing(cat, types, {
     isCommander: isCommanderHint,
@@ -536,8 +664,13 @@ export function classifyCard(
     artUrl: null,
     imageUrl: null,
     manaCost: null,
+    cmc: creatureProfile ? creatureProfile.cmc : null,
+    oracleText: null,
+    keywords: creatureProfile ? creatureProfile.keywords : undefined,
     stats: cat === 'creature' ? generated.stats : null,
     traits: cat === 'creature' ? generated.traits : null,
+    abilityTags: creatureProfile ? creatureProfile.abilityTags : undefined,
+    statArchetype: creatureProfile ? creatureProfile.statArchetype : null,
     wing,
     functionTags,
   };

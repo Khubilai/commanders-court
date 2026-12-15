@@ -1,3 +1,4 @@
+import { getEntityProfile } from './creatureProfile.js';
 import { STAT_DEFS, TRAITS } from './data/traits.js';
 import { capitalize, clamp } from './utils.js';
 import type {
@@ -153,15 +154,53 @@ export function computeOpinion(
     if (temp.id === 'goaded') add('Goaded & irritated', -10, 'temp');
   }
 
-  // 6. Court Office role
-  if (minion.role === 'lieutenant') add('Appointed Right-Hand Lieutenant', 22, 'role');
-  else if (minion.role === 'jester') {
-    const hatesJester = minion.permTraits.some((t) =>
-      ['arrogant', 'stoic', 'pious', 'ambitious'].includes(t),
-    );
-    add(hatesJester ? 'Humiliated as Court Jester' : 'Delighted as Court Jester', hatesJester ? -24 : 15, 'role');
-  } else if (minion.role === 'clamp_volunteer') {
-    add('Designated Skullclamp Volunteer', -32, 'role');
+  // 6. Court Office role (reacts to MTG stats & abilities)
+  if (minion.role) {
+    const profile = getEntityProfile(minion);
+    const effStats = getEffectiveStats(minion);
+    const hasAb = (tag: (typeof profile.abilityTags)[number]) => profile.abilityTags.includes(tag);
+
+    if (minion.role === 'lieutenant') {
+      if (
+        hasAb('lord_buffer') ||
+        hasAb('vigilance') ||
+        profile.statArchetype === 'colossus' ||
+        effStats.power.total + effStats.toughness.total >= 8
+      ) {
+        add('Proud Right-Hand Lieutenant (born leader)', 28, 'role');
+      } else if (profile.statArchetype === 'wall_defender' || effStats.power.total === 0) {
+        add('Right-Hand Lieutenant (strictly administrative)', 20, 'role');
+      } else {
+        add('Appointed Right-Hand Lieutenant', 22, 'role');
+      }
+    } else if (minion.role === 'jester') {
+      const hatesJester = minion.permTraits.some((t) =>
+        ['arrogant', 'stoic', 'pious', 'ambitious'].includes(t),
+      );
+      if (hatesJester && !hasAb('flash') && !hasAb('token_maker')) {
+        add('Humiliated as Court Jester', -24, 'role');
+      } else if (hasAb('flash') || hasAb('token_maker') || minion.permTraits.includes('chaotic')) {
+        add('Thriving as Court Jester', 20, 'role');
+      } else if (hasAb('deathtouch') || hasAb('menace')) {
+        add('Intimidating Court Jester (nervous applause)', 12, 'role');
+      } else {
+        add('Delighted as Court Jester', 15, 'role');
+      }
+    } else if (minion.role === 'clamp_volunteer') {
+      if (
+        hasAb('death_trigger') ||
+        hasAb('graveyard_recursion') ||
+        minion.permTraits.includes('undying')
+      ) {
+        add('Pragmatic Skullclamp Volunteer (loves value)', -8, 'role');
+      } else if (hasAb('indestructible') || effStats.toughness.total >= 4) {
+        add('Skullclamp Volunteer (wears it as a jaunty hat)', -14, 'role');
+      } else if (effStats.toughness.total <= 1) {
+        add('Terrified 1-Toughness Skullclamp Volunteer', -42, 'role');
+      } else {
+        add('Designated Skullclamp Volunteer', -32, 'role');
+      }
+    }
   }
 
   // 7. Memories from interactions & events
