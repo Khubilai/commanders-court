@@ -3,8 +3,10 @@ import { clamp } from '../../utils.js';
 import type { EventDefinition } from '../../types.js';
 import {
   assignItemCustody,
+  getCastleFlag,
   getSpellWing,
   makeFeaturedCardFromSpell,
+  queueFollowUp,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
@@ -23,10 +25,13 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
       const spell = ctx.spell!;
       const cmdr = state.commander;
       const clampVol = state.minions.find((m) => !m.sideboarded && m.role === 'clamp_volunteer');
-      const { m1, m2, m1Name } = resolveEventCast(ctx);
+      const { m1, m2, m1Name, m2Name } = resolveEventCast(ctx);
       const target = clampVol || m1;
       const tName = target ? target.name : m1Name;
       const wing = getSpellWing(spell);
+      const charterNote = getCastleFlag(state, 'clamp_union_charter')
+        ? ' (Even though you signed the Minion Safety Charter, card draw calls...)'
+        : '';
 
       return {
         id: 'sig_skullclamp_wellness',
@@ -37,7 +42,7 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
         m1: target,
         m2,
         headline: `Mandatory "${spell.name}" Wellness Check`,
-        body: `You need card advantage—or value—right now, and ${spell.name} is sitting on the table humming ominously. ${tName} is inching slowly toward the exit while pretending to tie their shoelaces.${clampVol ? ' (They ARE your Designated Skullclamp Volunteer, after all.)' : ''}`,
+        body: `You need card advantage—or value—right now, and ${spell.name} is sitting on the table humming ominously. ${tName} is inching slowly toward the exit while pretending to tie their shoelaces.${clampVol ? ' (They ARE your Designated Skullclamp Volunteer, after all.)' : ''}${charterNote}`,
         choices: [
           {
             label: `Put ${tName} in the contraption ("It builds character!")`,
@@ -49,6 +54,14 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
                 addTempTrait(target, 'skullclamped', 3);
                 addMemory(target, `Voluntold for ${spell.name}`, -24, 6);
                 assignItemCustody(state, spell.name, target.id);
+                queueFollowUp(state, {
+                  eventId: 'chain_clamp_union_petition',
+                  dueTurn: state.turn + 2,
+                  spellId: spell.id,
+                  m1Id: target.id,
+                  m2Id: m2?.id,
+                  payload: { originalM1Name: tName, originalM2Name: m2Name },
+                });
               }
               addTempTrait(cmdr, 'inspiring_aura', 3);
               state.authority = clamp(state.authority + 7, 0, 100);
@@ -77,6 +90,14 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
             run: () => {
               setCastleFlag(state, 'skullclamp_locked_away', true);
               if (target) addMemory(target, `Spared me from ${spell.name}`, 16, 5);
+              queueFollowUp(state, {
+                eventId: 'chain_library_heist',
+                dueTurn: state.turn + 2,
+                spellId: spell.id,
+                m1Id: target?.id,
+                m2Id: m2?.id,
+                payload: { originalM1Name: tName, originalM2Name: m2Name },
+              });
               return `${tName} immediately cancels their resignation letter. Card draw is temporary; minion trust is... also temporary, honestly, but nice to have.`;
             },
           },
@@ -96,6 +117,9 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
       const spell = ctx.spell!;
       const cmdr = state.commander;
       const { m1, m2, m1Name, m2Name } = resolveEventCast(ctx);
+      const quietNote = getCastleFlag(state, 'quiet_hours_enforced')
+        ? ' (Right through your official Quiet Hours decree!)'
+        : '';
 
       return {
         id: 'sig_greaves_zoomies',
@@ -106,7 +130,7 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
         m1,
         m2,
         headline: 'The 3 AM Zoomies Incident',
-        body: `${m1Name} raided the Armory for your ${spell.name} and has been sprinting laps up and down the Command Tower hallways at Mach 3 since midnight. ${m2Name} shows up at your door in pajamas demanding you confiscate the boots.`,
+        body: `${m1Name} raided the Armory for your ${spell.name} and has been sprinting laps up and down the Command Tower hallways at Mach 3 since midnight.${quietNote} ${m2Name} shows up at your door in pajamas demanding you confiscate the boots.`,
         choices: [
           {
             label: `Let ${m1Name} keep zooming—speed is power!`,
@@ -118,6 +142,14 @@ export const ARMORY_SIGNATURE_EVENTS: EventDefinition[] = [
                 addTempTrait(m1, 'greaves_zoomies', 4);
                 addMemory(m1, 'Let me keep the fast boots!', 20, 5);
                 assignItemCustody(state, spell.name, m1.id);
+                queueFollowUp(state, {
+                  eventId: 'chain_unreturned_equipment_rental',
+                  dueTurn: state.turn + 2,
+                  spellId: spell.id,
+                  m1Id: m1.id,
+                  m2Id: m2?.id,
+                  payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+                });
               }
               if (m2) {
                 addTempTrait(m2, 'tapped_out', 2);

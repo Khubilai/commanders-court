@@ -5,6 +5,7 @@ import { injectCommanderBonusChoice } from '../bonusChoices.js';
 import {
   assignItemCustody,
   makeFeaturedCardFromSpell,
+  queueFollowUp,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
@@ -37,6 +38,14 @@ export const TREASURY_WING_EVENTS: EventDefinition[] = [
             setCastleFlag(state, 'treasury_audited', true);
             if (m1) addMemory(m1, `Audited me over ${spell.name}`, -18, 5);
             if (m2) addMemory(m2, `Caught ${m1Name} skimming the vault`, 10, 4);
+            queueFollowUp(state, {
+              eventId: 'chain_treasury_audit_inspection',
+              dueTurn: state.turn + 2,
+              spellId: spell.id,
+              m1Id: m1?.id,
+              m2Id: m2?.id,
+              payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+            });
             return `You balance the Treasury books down to the last {1} coin. ${m1Name} reluctantly empties four shiny tokens out of their boots.`;
           },
         },
@@ -63,6 +72,14 @@ export const TREASURY_WING_EVENTS: EventDefinition[] = [
             setCastleFlag(state, 'treasury_audit_covered_up', true);
             state.authority = clamp(state.authority + 5, 0, 100);
             if (m2) addMemory(m2, `Suspicious Treasury cover-up`, -10, 4);
+            queueFollowUp(state, {
+              eventId: 'chain_treasury_audit_inspection',
+              dueTurn: state.turn + 2,
+              spellId: spell.id,
+              m1Id: m1?.id,
+              m2Id: m2?.id,
+              payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+            });
             return `What discrepancy? The fireplace crackles happily on five pages of accounting notes while ${spell.name} hums innocently in the vault.`;
           },
         },

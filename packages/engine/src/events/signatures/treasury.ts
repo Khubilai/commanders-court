@@ -6,6 +6,7 @@ import {
   assignItemCustody,
   hasTrait,
   makeFeaturedCardFromSpell,
+  queueFollowUp,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
@@ -97,6 +98,14 @@ export const TREASURY_SIGNATURE_EVENTS: EventDefinition[] = [
                     setCastleFlag(state, 'sol_ring_swapped_fake', true);
                     state.authority = clamp(state.authority + 8, 0, 100);
                     if (m1) addMemory(m1, 'Got a "Sol Ring" (curtain ring)', 12, 4);
+                    queueFollowUp(state, {
+                      eventId: 'chain_treasury_audit_inspection',
+                      dueTurn: state.turn + 2,
+                      spellId: spell.id,
+                      m1Id: m1?.id,
+                      m2Id: m2?.id,
+                      payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+                    });
                     return `${m1Name} proudly wears a brass shower-curtain ring for three turns before wondering why it only produces lint.`;
                   },
                 },

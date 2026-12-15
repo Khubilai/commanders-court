@@ -4,6 +4,7 @@ import type { EventChoice, EventDefinition } from '../../types.js';
 import { injectCommanderBonusChoice } from '../bonusChoices.js';
 import {
   makeFeaturedCardFromSpell,
+  queueFollowUp,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
@@ -127,7 +128,16 @@ export const LIBRARY_WING_EVENTS: EventDefinition[] = [
           run: () => {
             addTempTrait(cmdr, 'hexproof_ego', 3);
             state.authority = clamp(state.authority + 5, 0, 100);
+            setCastleFlag(state, 'library_lockdown', true);
             if (m1) addMemory(m1, `Locked me out of the Grand Library`, -14, 4);
+            queueFollowUp(state, {
+              eventId: 'chain_library_heist',
+              dueTurn: state.turn + 2,
+              spellId: spell.id,
+              m1Id: m1?.id,
+              m2Id: m2?.id,
+              payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+            });
             return `Card advantage is for the Sovereign alone. You bolt the heavy oak Library doors while ${m1Name} slides passive-aggressive bookmarks underneath.`;
           },
         },
@@ -244,9 +254,18 @@ export const LIBRARY_WING_EVENTS: EventDefinition[] = [
           run: () => {
             state.authority = clamp(state.authority - 4, 0, 100);
             setCastleFlag(state, 'no_wipe_pact', true);
+            setCastleFlag(state, 'library_lockdown', true);
             state.minions
               .filter((m) => !m.sideboarded)
               .forEach((m) => addMemory(m, `Locked away ${spell.name} for us`, 12, 4));
+            queueFollowUp(state, {
+              eventId: 'chain_library_heist',
+              dueTurn: state.turn + 2,
+              spellId: spell.id,
+              m1Id: m1?.id,
+              m2Id: m2?.id,
+              payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+            });
             return `A collective exhale rattles the stained-glass windows. ${m1Name} climbs out from underneath a bookshelf and cancels their bunker lease.`;
           },
         },

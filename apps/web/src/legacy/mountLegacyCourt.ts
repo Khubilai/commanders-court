@@ -934,8 +934,9 @@ export function mountLegacyCourt(): () => void {
           .join('')}
       </div>`;
     } else {
+      const resolvedLabel = ev.source === 'spell' ? 'Spell Resolved' : 'Event Resolved';
       bodyFooter = `<div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-4 space-y-3 fade-in">
-        <div class="text-xs font-semibold uppercase tracking-wider" style="color:var(--success)">Spell Resolved</div>
+        <div class="text-xs font-semibold uppercase tracking-wider" style="color:var(--success)">${resolvedLabel}</div>
         <p class="text-sm leading-relaxed">${formatRichText(state.eventOutcomeText)}</p>
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]">
           <span class="text-xs text-[var(--muted-foreground)]">Spend your remaining Actions (${state.ap} AP) on minions, or advance the turn!</span>
@@ -951,7 +952,13 @@ export function mountLegacyCourt(): () => void {
     const sourceBadgeText =
       ev.source === 'followup'
         ? 'Follow-Up Event'
-        : `${capitalize(featured.cat || 'Spell')} Event`;
+        : ev.source === 'crisis'
+          ? 'Castle Crisis'
+          : ev.source === 'court'
+            ? 'Court Drama'
+            : ev.source === 'creature'
+              ? 'Creature Event'
+              : `${capitalize(featured.cat || 'Spell')} Event`;
 
     container.innerHTML = `
       <div class="art-frame h-32 sm:h-36 w-full border-b border-[var(--card-border)] cursor-help" data-card-preview="${esc(featured.name)}">

@@ -1,7 +1,11 @@
 export {
   CASTLE_WINGS,
   assignItemCustody,
+  findPairByOpinion,
+  findTraitPair,
+  getActiveCastlePolicyNote,
   getCastleFlag,
+  getFallbackSpellCard,
   getItemCustodyHolder,
   getSpellWing,
   hasTrait,
@@ -9,9 +13,11 @@ export {
   makeFeaturedCardFromSpell,
   pickMinionsForEvent,
   queueFollowUp,
+  resolveChainActors,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
+  type ResolvedChainActors,
 } from './helpers.js';
 
 export {
@@ -51,3 +57,19 @@ export {
   TREASURY_WING_EVENTS,
   WING_PACK_EVENTS,
 } from './wings/index.js';
+export {
+  ARMORY_CHAIN_EVENTS,
+  CASTLE_CHAIN_EVENTS,
+  GROUNDS_CHAIN_EVENTS,
+  LIBRARY_CHAIN_EVENTS,
+  MAYBE_CASTLE_CHAIN_EVENTS,
+  OFFICE_CHAIN_EVENTS,
+  TREASURY_CHAIN_EVENTS,
+} from './chains/index.js';
+export {
+  COURT_AND_CRISIS_EVENTS,
+  COURT_OFFICE_EVENTS,
+  CREATURE_HOOK_EVENTS,
+  CRISIS_EVENTS,
+  TRAIT_CLASH_EVENTS,
+} from './court/index.js';
