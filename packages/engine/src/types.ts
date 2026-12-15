@@ -382,6 +382,24 @@ export interface MilestoneInfo {
   tone: 'good' | 'bad';
 }
 
+export type MinionRelationKind = 'alliance' | 'rivalry';
+
+export interface MinionRelation {
+  id: string;
+  kind: MinionRelationKind;
+  memberIds: [string, string];
+  formedTurn: number;
+  label?: string;
+}
+
+export interface CoalitionFaction {
+  id: string;
+  name: string;
+  memberIds: string[];
+  progress: number;
+  formedTurn: number;
+}
+
 export interface GameState {
   deckName: string;
   turn: number;
@@ -396,6 +414,8 @@ export interface GameState {
   eventResolved: boolean;
   eventOutcomeText: string;
   plots: Plot[];
+  relations: MinionRelation[];
+  coalitions: CoalitionFaction[];
   pairMods: Record<string, number>;
   chronicle: ChronicleEntry[];
   milestoneShown: string | null;
