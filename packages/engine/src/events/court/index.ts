@@ -1,14 +1,38 @@
 import type { EventDefinition } from '../../types.js';
-import { CREATURE_HOOK_EVENTS } from './creatureHooks.js';
+import {
+  CREATURE_EVENTS,
+  CREATURE_HOOK_EVENTS,
+  NEGATIVE_CREATURE_EVENTS,
+  NEGATIVE_OPINION_THRESHOLD,
+  POSITIVE_CREATURE_EVENTS,
+  POSITIVE_OPINION_THRESHOLD,
+  buildCreatureEvent,
+  getCreatureOpinionValence,
+  selectCreatureForEvent,
+  type BuildCreatureEventOptions,
+  type SelectCreatureEventOptions,
+  type SelectedCreatureCandidate,
+} from './creatureHooks.js';
 import { CRISIS_EVENTS } from './crises.js';
 import { COURT_OFFICE_EVENTS } from './offices.js';
 import { TRAIT_CLASH_EVENTS } from './traitClashes.js';
 
 export {
   COURT_OFFICE_EVENTS,
+  CREATURE_EVENTS,
   CREATURE_HOOK_EVENTS,
   CRISIS_EVENTS,
+  NEGATIVE_CREATURE_EVENTS,
+  NEGATIVE_OPINION_THRESHOLD,
+  POSITIVE_CREATURE_EVENTS,
+  POSITIVE_OPINION_THRESHOLD,
   TRAIT_CLASH_EVENTS,
+  buildCreatureEvent,
+  getCreatureOpinionValence,
+  selectCreatureForEvent,
+  type BuildCreatureEventOptions,
+  type SelectCreatureEventOptions,
+  type SelectedCreatureCandidate,
 };
 
 export const COURT_AND_CRISIS_EVENTS: EventDefinition[] = [

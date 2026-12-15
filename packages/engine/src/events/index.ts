@@ -70,7 +70,18 @@ export {
 export {
   COURT_AND_CRISIS_EVENTS,
   COURT_OFFICE_EVENTS,
+  CREATURE_EVENTS,
   CREATURE_HOOK_EVENTS,
   CRISIS_EVENTS,
+  NEGATIVE_CREATURE_EVENTS,
+  NEGATIVE_OPINION_THRESHOLD,
+  POSITIVE_CREATURE_EVENTS,
+  POSITIVE_OPINION_THRESHOLD,
   TRAIT_CLASH_EVENTS,
+  buildCreatureEvent,
+  getCreatureOpinionValence,
+  selectCreatureForEvent,
+  type BuildCreatureEventOptions,
+  type SelectCreatureEventOptions,
+  type SelectedCreatureCandidate,
 } from './court/index.js';

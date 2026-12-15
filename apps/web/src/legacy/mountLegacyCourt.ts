@@ -964,14 +964,19 @@ export function mountLegacyCourt(): () => void {
           .join('')}
       </div>`;
     } else {
-      const resolvedLabel = ev.source === 'spell' ? 'Spell Resolved' : 'Event Resolved';
+      const resolvedLabel =
+        ev.source === 'spell'
+          ? 'Spell Resolved'
+          : ev.source === 'creature'
+            ? 'Creature Event Resolved'
+            : 'Event Resolved';
       bodyFooter = `<div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-4 space-y-3 fade-in">
         <div class="text-xs font-semibold uppercase tracking-wider" style="color:var(--success)">${resolvedLabel}</div>
         <p class="text-sm leading-relaxed">${formatRichText(state.eventOutcomeText)}</p>
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]">
           <span class="text-xs text-[var(--muted-foreground)]">Spend your remaining Actions (${state.ap} AP) on minions, or advance the turn!</span>
           <button id="btn-event-next-turn" type="button" class="text-xs font-semibold px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer hover:opacity-90">
-            Draw Next Spell &amp; Advance Turn →
+            Draw Next Event &amp; Advance Turn →
           </button>
         </div>
       </div>`;
@@ -979,6 +984,18 @@ export function mountLegacyCourt(): () => void {
 
     const featured = ev.featuredCard ?? ev.spell;
     const wingMeta = CASTLE_WINGS[ev.wing] ?? CASTLE_WINGS.library;
+    const creatureActor =
+      ev.source === 'creature'
+        ? (ev.creatureContext
+            ? state.minions.find((m) => m.id === ev.creatureContext!.entityId)
+            : undefined) ?? ev.m1
+        : undefined;
+    const creatureLiveOp = creatureActor
+      ? computeOpinion(creatureActor, state.commander, state)
+      : null;
+    const creatureLiveMood = creatureLiveOp ? opinionMoodLabel(creatureLiveOp.score) : null;
+    const creatureValence = ev.creatureContext?.valence;
+
     const sourceBadgeText =
       ev.source === 'followup'
         ? 'Follow-Up Event'
@@ -987,21 +1004,41 @@ export function mountLegacyCourt(): () => void {
           : ev.source === 'court'
             ? 'Court Drama'
             : ev.source === 'creature'
-              ? 'Creature Event'
+              ? creatureValence === 'positive'
+                ? '✦ Creature Event · Favorable'
+                : creatureValence === 'negative'
+                  ? '⚡ Creature Event · Hostile'
+                  : 'Creature Event'
               : `${capitalize(featured.cat || 'Spell')} Event`;
+
+    const sourceBadgeStyle =
+      ev.source === 'creature' && creatureValence === 'positive'
+        ? 'style="color:var(--success)"'
+        : ev.source === 'creature' && creatureValence === 'negative'
+          ? 'style="color:var(--error)"'
+          : '';
+
+    const creatureMoodBannerPill =
+      creatureActor && creatureLiveOp && creatureLiveMood
+        ? `<button type="button" data-open-minion="${creatureActor.id}" data-card-preview="${esc(creatureActor.name)}" class="text-xs font-semibold px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] shadow-sm inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--primary)] transition" title="Inspect ${esc(creatureActor.name)}'s opinion breakdown">
+            <span class="font-mono tabular-nums" style="color:${creatureLiveMood.color}">${fmtSigned(creatureLiveOp.score)}</span>
+            <span class="text-[var(--muted-foreground)]">${esc(creatureLiveMood.label)}</span>
+          </button>`
+        : '';
 
     container.innerHTML = `
       <div class="art-frame h-32 sm:h-36 w-full border-b border-[var(--card-border)] cursor-help" data-card-preview="${esc(featured.name)}">
         ${renderCardArtInner(featured, 'event')}
-        <div class="absolute top-2.5 left-4 z-10 flex items-center gap-1.5">
+        <div class="absolute top-2.5 left-4 z-10 flex items-center gap-1.5 flex-wrap">
           <span class="wing-badge" title="${esc(wingMeta.loreRole)}">
             <span aria-hidden="true">${wingMeta.icon}</span>
             <span>${esc(wingMeta.label)}</span>
           </span>
+          ${creatureMoodBannerPill}
         </div>
         <div class="absolute inset-x-0 bottom-0 z-10 px-5 py-3 flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(sourceBadgeText)}</span>
+            <span class="text-xs uppercase tracking-wider font-semibold px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm" ${sourceBadgeStyle}>${esc(sourceBadgeText)}</span>
             <span class="text-xs font-semibold truncate px-2 py-0.5 rounded bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)] shadow-sm">${esc(featured.name)}</span>
           </div>
           <div class="flex items-center gap-1">${renderPips(featured.colors, featured.manaCost ?? null)}</div>

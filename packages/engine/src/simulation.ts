@@ -65,8 +65,12 @@ export function createEntityFromCard(card: ClassifiedCard, idx: number): Entity 
   };
 }
 
-export function drawNextSpellEvent(state: GameState, specificSpell: SpellCard | null = null): void {
-  const nextEvent = directNextEvent(state, { specificSpell });
+export function drawNextSpellEvent(
+  state: GameState,
+  specificSpell: SpellCard | null = null,
+  specificCreature: Entity | null = null,
+): void {
+  const nextEvent = directNextEvent(state, { specificSpell, specificCreature });
   if (!nextEvent) return;
   state.currentEvent = nextEvent;
   state.eventResolved = false;

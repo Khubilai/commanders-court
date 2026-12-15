@@ -325,6 +325,16 @@ export interface EventChoice {
   run: () => string;
 }
 
+export type CreatureEventValence = 'positive' | 'negative';
+
+export interface CreatureEventContext {
+  entityId: string;
+  entityName: string;
+  opinionScore: number;
+  moodLabel: string;
+  valence: CreatureEventValence;
+}
+
 export interface CourtEvent {
   id: string;
   wing: CastleWing;
@@ -336,6 +346,7 @@ export interface CourtEvent {
   headline: string;
   body: string;
   choices: EventChoice[];
+  creatureContext?: CreatureEventContext;
 }
 
 export type SpellEvent = CourtEvent;

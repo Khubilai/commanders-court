@@ -1,6 +1,7 @@
 import { computeOpinion } from '../opinion.js';
 import type {
   CourtEvent,
+  Entity,
   EventBuildContext,
   EventDefinition,
   EventSource,
@@ -10,7 +11,7 @@ import type {
 } from '../types.js';
 import { ARCHETYPE_EVENTS } from './archetypes.js';
 import { CASTLE_CHAIN_EVENTS } from './chains/index.js';
-import { COURT_AND_CRISIS_EVENTS } from './court/index.js';
+import { COURT_AND_CRISIS_EVENTS, buildCreatureEvent } from './court/index.js';
 import { getSpellWing } from './helpers.js';
 import { ARMORY_SIGNATURE_EVENTS } from './signatures/armory.js';
 import { LIBRARY_SIGNATURE_EVENTS } from './signatures/library.js';
@@ -219,6 +220,7 @@ function resolveFollowUpEvent(
 
 export interface DirectEventOptions {
   specificSpell?: SpellCard | null;
+  specificCreature?: Entity | null;
   registry?: EventDefinition[];
   rng?: () => number;
   preferSource?: EventSource;
@@ -296,6 +298,15 @@ export function directNextEvent(
     const def = selectDefinitionForSpell(state, spell, registry, rng);
     const ev = def.build({ state, spell });
     state.eventHistory[ev.id] = state.turn;
+    return ev;
+  }
+
+  // 1b. Explicit creature trigger (opinion-driven Creature Event for a targeted active creature)
+  if (options.specificCreature) {
+    const ev = buildCreatureEvent(state, options.specificCreature, { rng });
+    if (ev) {
+      state.eventHistory[ev.id] = state.turn;
+    }
     return ev;
   }
 
