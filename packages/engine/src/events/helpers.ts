@@ -1,6 +1,6 @@
 import { resolveCastleWing } from '../classifier.js';
 import { TRAITS } from '../data/traits.js';
-import { computeOpinion } from '../opinion.js';
+import { computeOpinion, computePairOpinion } from '../opinion.js';
 import type {
   CastleFlagValue,
   CastleWing,
@@ -232,4 +232,166 @@ export function queueFollowUp(
     state.pendingFollowUps.push(entry);
   }
   return entry;
+}
+
+export interface ResolvedChainActors {
+  m1: Entity | undefined;
+  m2: Entity | undefined;
+  m1Name: string;
+  m2Name: string;
+  m1Replaced: boolean;
+  m2Replaced: boolean;
+  originalM1Name: string | null;
+  originalM2Name: string | null;
+  m1AbsenceNote: string;
+  m2AbsenceNote: string;
+}
+
+/**
+ * Resolves actors for multi-turn follow-up events, degrading gracefully if a
+ * previously cast minion was benched into the Dungeons (sideboarded) or removed.
+ */
+export function resolveChainActors(ctx: EventBuildContext): ResolvedChainActors {
+  const { state, followUp } = ctx;
+  const active = state.minions.filter((m) => !m.sideboarded);
+
+  const resolveSlot = (
+    explicitEntity: Entity | undefined,
+    savedId: string | undefined,
+    payloadNameKey: string,
+    excludeId?: string,
+  ): {
+    entity: Entity | undefined;
+    replaced: boolean;
+    originalName: string | null;
+    absenceNote: string;
+  } => {
+    if (explicitEntity && !explicitEntity.sideboarded && explicitEntity.id !== excludeId) {
+      return {
+        entity: explicitEntity,
+        replaced: false,
+        originalName: explicitEntity.name,
+        absenceNote: '',
+      };
+    }
+
+    if (savedId) {
+      const found = state.minions.find((m) => m.id === savedId);
+      if (found && !found.sideboarded && found.id !== excludeId) {
+        return {
+          entity: found,
+          replaced: false,
+          originalName: found.name,
+          absenceNote: '',
+        };
+      }
+      const fallback = active.find((m) => m.id !== excludeId);
+      const rawPayloadName = followUp?.payload?.[payloadNameKey];
+      const originalName =
+        found?.name ?? (typeof rawPayloadName === 'string' && rawPayloadName ? rawPayloadName : null);
+      const absenceNote = found?.sideboarded
+        ? ` (stepping in while ${found.name} cools off in the Dungeons)`
+        : originalName
+          ? ` (filling in after ${originalName} vanished from the Court)`
+          : '';
+      return {
+        entity: fallback,
+        replaced: true,
+        originalName,
+        absenceNote,
+      };
+    }
+
+    const fallback = active.find((m) => m.id !== excludeId);
+    return {
+      entity: fallback,
+      replaced: false,
+      originalName: fallback?.name ?? null,
+      absenceNote: '',
+    };
+  };
+
+  const slot1 = resolveSlot(ctx.m1, followUp?.m1Id, 'originalM1Name');
+  const slot2 = resolveSlot(ctx.m2, followUp?.m2Id, 'originalM2Name', slot1.entity?.id);
+
+  return {
+    m1: slot1.entity,
+    m2: slot2.entity,
+    m1Name: slot1.entity ? slot1.entity.name : 'a wandering 1/1 Token',
+    m2Name: slot2.entity ? slot2.entity.name : 'an unnamed Creature from the 99',
+    m1Replaced: slot1.replaced,
+    m2Replaced: slot2.replaced,
+    originalM1Name: slot1.originalName,
+    originalM2Name: slot2.originalName,
+    m1AbsenceNote: slot1.absenceNote,
+    m2AbsenceNote: slot2.absenceNote,
+  };
+}
+
+export function getFallbackSpellCard(state: GameState, wing: CastleWing = 'great_hall'): SpellCard {
+  return (
+    state.spells[0] ?? {
+      id: `sp_court_${wing}`,
+      name: state.commander.name,
+      cat: 'creature',
+      colors: [...state.commander.colors],
+      types: state.commander.types,
+      artUrl: state.commander.artUrl,
+      imageUrl: state.commander.imageUrl,
+      manaCost: state.commander.manaCost,
+      timesCast: 0,
+      wing,
+      functionTags: [],
+    }
+  );
+}
+
+export function findTraitPair(
+  state: GameState,
+  traitA: string,
+  traitB: string,
+): [Entity, Entity] | null {
+  const active = state.minions.filter((m) => !m.sideboarded);
+  for (const a of active) {
+    if (!hasTrait(a, traitA)) continue;
+    for (const b of active) {
+      if (b.id === a.id) continue;
+      if (hasTrait(b, traitB)) return [a, b];
+    }
+  }
+  return null;
+}
+
+export function findPairByOpinion(
+  state: GameState,
+  mode: 'rival' | 'ally',
+  threshold: number,
+): { a: Entity; b: Entity; score: number } | null {
+  const active = state.minions.filter((m) => !m.sideboarded);
+  let best: { a: Entity; b: Entity; score: number } | null = null;
+  for (let i = 0; i < active.length; i++) {
+    for (let j = i + 1; j < active.length; j++) {
+      const a = active[i];
+      const b = active[j];
+      const score = computePairOpinion(a, b, state.pairMods);
+      if (mode === 'rival' && score <= threshold) {
+        if (!best || score < best.score) best = { a, b, score };
+      } else if (mode === 'ally' && score >= threshold) {
+        if (!best || score > best.score) best = { a, b, score };
+      }
+    }
+  }
+  return best;
+}
+
+export function getActiveCastlePolicyNote(state: GameState): string {
+  const notes: string[] = [];
+  if (state.castleFlags?.quiet_hours_enforced) notes.push('Quiet Hours');
+  if (state.castleFlags?.taco_tuesday_declared) notes.push('Tax-Free Taco Tuesday');
+  if (state.castleFlags?.armory_rationed) notes.push('Armory Rationing');
+  if (state.castleFlags?.library_lockdown) notes.push('Grand Library Lockdown');
+  if (state.castleFlags?.rooftop_hot_tub) notes.push('the Rooftop Mana Hot Tub');
+  if (state.castleFlags?.clamp_union_charter) notes.push('the Minion Safety Charter');
+  if (notes.length === 0) return '';
+  return ` (still buzzing after your decree on ${notes.slice(0, 2).join(' and ')})`;
 }

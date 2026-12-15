@@ -2,8 +2,10 @@ import { addMemory, addTempTrait } from '../../mutations.js';
 import { clamp } from '../../utils.js';
 import type { EventDefinition } from '../../types.js';
 import {
+  getCastleFlag,
   getSpellWing,
   makeFeaturedCardFromSpell,
+  queueFollowUp,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
@@ -26,6 +28,10 @@ export const SANCTUM_SIGNATURE_EVENTS: EventDefinition[] = [
       const taxPip = isTithe ? '{2}' : '{1}';
       const taxText = `pay the ${taxPip}`;
 
+      const tacoNote = getCastleFlag(state, 'taco_tuesday_declared')
+        ? ' Minions keep waving their Tax-Free Taco Tuesday coupons in protest.'
+        : '';
+
       return {
         id: 'sig_rhystic_tax',
         wing: 'sanctum',
@@ -35,7 +41,7 @@ export const SANCTUM_SIGNATURE_EVENTS: EventDefinition[] = [
         m1,
         m2,
         headline: `"Do You Pay the ${taxPip}?"`,
-        body: `Ever since ${spell.name} was nailed up as a Castle Edict, the entire fortress has descended into passive-aggressive taxation. ${m1Name} just sneezed in the hallway and someone immediately yelled, "DO YOU PAY THE ${taxPip}?!" Morale is hanging by a thread.`,
+        body: `Ever since ${spell.name} was nailed up as a Castle Edict, the entire fortress has descended into passive-aggressive taxation. ${m1Name} just sneezed in the hallway and someone immediately yelled, "DO YOU PAY THE ${taxPip}?!"${tacoNote} Morale is hanging by a thread.`,
         choices: [
           {
             label: `Enforce the tax ruthlessly on every single minion`,
@@ -191,6 +197,14 @@ export const SANCTUM_SIGNATURE_EVENTS: EventDefinition[] = [
                 addTempTrait(m2, 'vibing', 3);
               }
               if (m1) addMemory(m1, 'Ignored my plumbing complaint', -12, 4);
+              queueFollowUp(state, {
+                eventId: 'chain_hot_tub_ceiling_leak',
+                dueTurn: state.turn + 2,
+                spellId: spell.id,
+                m1Id: m1?.id,
+                m2Id: m2?.id,
+                payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+              });
               return `The bubbles glow faint five-color mana and ${m2Name} hosts the party of the century. The ceiling downstairs drips slightly, which adds ambiance.`;
             },
           },

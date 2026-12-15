@@ -4,6 +4,7 @@ import type { EventChoice, EventDefinition } from '../../types.js';
 import { injectCommanderBonusChoice } from '../bonusChoices.js';
 import {
   makeFeaturedCardFromSpell,
+  queueFollowUp,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
@@ -34,6 +35,14 @@ export const MAYBE_CASTLE_WING_EVENTS: EventDefinition[] = [
             setCastleFlag(state, 'maybe_castle_audition_approved', true);
             if (m1) addMemory(m1, `Worried ${spell.name} will cut me from the 99`, -12, 4);
             if (m2) addMemory(m2, `Fresh deck-building energy!`, 10, 4);
+            queueFollowUp(state, {
+              eventId: 'chain_maybe_castle_incumbent_panic',
+              dueTurn: state.turn + 2,
+              spellId: spell.id,
+              m1Id: m1?.id,
+              m2Id: m2?.id,
+              payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+            });
             return `A crisp audition dossier for ${spell.name} lands on the Throne Room table. Every underperforming card in the 99 suddenly starts sitting up straighter.`;
           },
         },

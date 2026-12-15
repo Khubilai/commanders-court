@@ -180,16 +180,18 @@ export function resolveEventChoice(
   const outcome = choice.run();
   state.eventResolved = true;
   state.eventOutcomeText = outcome;
-  logChronicle(state, `[${state.currentEvent.spell.name}] ${outcome}`, 'neutral');
+  const eventLabel = state.currentEvent.featuredCard?.name || state.currentEvent.spell.name;
+  logChronicle(state, `[${eventLabel}] ${outcome}`, 'neutral');
   const milestone = checkMilestones(state);
   return { outcome, milestone };
 }
 
 export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null } {
   if (!state.eventResolved && state.currentEvent) {
+    const ignoredLabel = state.currentEvent.featuredCard?.name || state.currentEvent.spell.name;
     logChronicle(
       state,
-      `You ignored ${state.currentEvent.spell.name} on the stack. Minions found it weird.`,
+      `You ignored ${ignoredLabel} during court. Minions found it weird.`,
       'warn',
     );
     state.authority = clamp(state.authority - 3, 0, 100);

@@ -5,7 +5,9 @@ import type { EventChoice, EventDefinition } from '../../types.js';
 import { injectCommanderBonusChoice } from '../bonusChoices.js';
 import {
   assignItemCustody,
+  getCastleFlag,
   makeFeaturedCardFromSpell,
+  queueFollowUp,
   resolveEventCast,
   setCastleFlag,
   stressDeltaFor,
@@ -25,6 +27,9 @@ export const ARMORY_WING_EVENTS: EventDefinition[] = [
       const spell = ctx.spell!;
       const cmdr = state.commander;
       const { m1, m2, m1Name, m2Name } = resolveEventCast(ctx);
+      const rationedNote = getCastleFlag(state, 'armory_rationed')
+        ? ' Despite your strict Armory Rationing decree, someone picked the brass padlock anyway!'
+        : '';
 
       const choices: EventChoice[] = [
         {
@@ -37,6 +42,14 @@ export const ARMORY_WING_EVENTS: EventDefinition[] = [
               addTempTrait(m1, 'greaves_zoomies', 3);
               addMemory(m1, `Let me borrow ${spell.name} from the Armory`, 20, 5);
               assignItemCustody(state, spell.name, m1.id);
+              queueFollowUp(state, {
+                eventId: 'chain_unreturned_equipment_rental',
+                dueTurn: state.turn + 2,
+                spellId: spell.id,
+                m1Id: m1.id,
+                m2Id: m2?.id,
+                payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+              });
             }
             if (m2) addMemory(m2, `Ignored my Armory theft report`, -12, 4);
             return `${m1Name} struts out of the Armory wearing ${spell.name} like they invented combat math, while ${m2Name} aggressively updates the clipboard.`;
@@ -51,6 +64,7 @@ export const ARMORY_WING_EVENTS: EventDefinition[] = [
             state.authority = clamp(state.authority + 7, 0, 100);
             assignItemCustody(state, spell.name, cmdr.id);
             setCastleFlag(state, 'armory_padlocked', true);
+            setCastleFlag(state, 'armory_rationed', true);
             if (m2) addMemory(m2, `Protected the Armory rack`, 14, 4);
             if (m1) addMemory(m1, `Confiscated ${spell.name} from me`, -16, 5);
             return `You march ${spell.name} straight back onto the oak wall rack and slap a giant brass padlock over it. Nobody equips without a {2} requisition slip.`;
@@ -82,7 +96,7 @@ export const ARMORY_WING_EVENTS: EventDefinition[] = [
         m1,
         m2,
         headline: `Missing from the Armory: ${spell.name}`,
-        body: `The velvet cushion for ${spell.name} in the Armory is suspiciously empty—replaced by a crude stick-figure drawing labeled "IOU." Moments later, ${m2Name} drags ${m1Name} into the Throne Room loudly rattling with freshly polished steel.`,
+        body: `The velvet cushion for ${spell.name} in the Armory is suspiciously empty—replaced by a crude stick-figure drawing labeled "IOU."${rationedNote} Moments later, ${m2Name} drags ${m1Name} into the Throne Room loudly rattling with freshly polished steel.`,
         choices: injectCommanderBonusChoice(state, spell, choices, { m1, m2 }),
       };
     },
@@ -113,6 +127,14 @@ export const ARMORY_WING_EVENTS: EventDefinition[] = [
               addTempTrait(m1, 'inspiring_aura', 4);
               addMemory(m1, `Knighted me with ${spell.name}!`, 24, 6);
               assignItemCustody(state, spell.name, m1.id);
+              queueFollowUp(state, {
+                eventId: 'chain_unreturned_equipment_rental',
+                dueTurn: state.turn + 2,
+                spellId: spell.id,
+                m1Id: m1.id,
+                m2Id: m2?.id,
+                payload: { originalM1Name: m1Name, originalM2Name: m2Name },
+              });
             }
             if (m2) addMemory(m2, `Passed over for the ${spell.name} ceremony`, -10, 4);
             return `Trumpets blare! You bestow ${spell.name} upon ${m1Name} with solemn pomp. ${m1Name} promptly tries to salute and knocks over two candelabras.`;
