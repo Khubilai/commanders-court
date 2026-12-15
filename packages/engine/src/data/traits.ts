@@ -284,6 +284,11 @@ export const TRAITS: Record<string, TraitDef> = {
     id: 'overworked', name: 'Carrying the Mana Base', kind: 'temporary', tone: 'bad', icon: '💦', defaultDuration: 3,
     stats: { power: -1, toughness: -1 }, general: -6,
     flavor: 'Tapped every single turn since Turn 1 and wants overtime pay.'
+  },
+  in_the_graveyard: {
+    id: 'in_the_graveyard', name: 'In the Graveyard', kind: 'temporary', tone: 'bad', icon: '⚰️', defaultDuration: 3,
+    general: -8,
+    flavor: 'Resting grumpily down in the Crypts after hitting 0 toughness—and blaming the Commander.'
   }
 };
 

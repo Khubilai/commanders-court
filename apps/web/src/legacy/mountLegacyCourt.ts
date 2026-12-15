@@ -27,6 +27,7 @@ import {
   getEffectiveStats,
   getEntityProfile,
   hashStr,
+  isInGraveyard,
   loadPresetDeckState,
   moveMinionToSpellbook as engineMoveMinionToSpellbook,
   opinionMoodLabel,
@@ -1147,6 +1148,7 @@ export function mountLegacyCourt(): () => void {
       .map(({ minion, opinion }) => {
         const mood = opinionMoodLabel(opinion.score);
         const isPlotting = state!.plots.some((p) => p.leaderId === minion.id);
+        const inGraveyard = isInGraveyard(minion);
         const barLeft = opinion.score >= 0 ? '50%' : `${50 + opinion.score / 2}%`;
         const barWidth = `${Math.abs(opinion.score) / 2}%`;
         const barColor =
@@ -1163,8 +1165,11 @@ export function mountLegacyCourt(): () => void {
               : minion.role === 'clamp_volunteer'
                 ? '🪖 Clamp Vol.'
                 : '';
+        const cardBorderClass = inGraveyard
+          ? 'border-dashed border-[var(--error)]/50 opacity-85'
+          : 'border-[var(--border)]';
 
-        return `<div data-open-minion="${minion.id}" class="rounded-xl border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] p-2.5 space-y-2 cursor-pointer transition">
+        return `<div data-open-minion="${minion.id}" class="rounded-xl border ${cardBorderClass} bg-[var(--content)] hover:border-[var(--primary)] p-2.5 space-y-2 cursor-pointer transition">
           <div class="flex items-start justify-between gap-2.5">
             <div class="flex items-start gap-2.5 min-w-0" data-card-preview="${esc(minion.name)}">
               <div class="art-frame w-11 h-11 rounded-lg border border-[var(--border)] shrink-0">${renderCardArtInner(minion, 'avatar')}</div>
@@ -1173,6 +1178,7 @@ export function mountLegacyCourt(): () => void {
                   <span class="text-xs font-bold truncate">${esc(minion.name)}</span>
                   <span class="flex items-center gap-0.5 shrink-0">${renderPips(minion.colors, minion.manaCost)}</span>
                   ${roleTag ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">${roleTag}</span>` : ''}
+                  ${inGraveyard ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--error)">⚰️ Crypts</span>` : ''}
                   ${isPlotting ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--error)">Plotting!</span>` : ''}
                 </div>
                 <div class="text-xs text-[var(--muted-foreground)] truncate">${esc(minion.types.replace(/^Legendary /, ''))}</div>
@@ -1209,6 +1215,7 @@ export function mountLegacyCourt(): () => void {
     }
     const op = computeOpinion(m, state.commander, state);
     const mood = opinionMoodLabel(op.score);
+    const graveyardTrait = m.tempTraits.find((t) => t.id === 'in_the_graveyard');
 
     const artBanner = byId('minion-modal-art-banner');
     if (artBanner) {
@@ -1220,7 +1227,13 @@ export function mountLegacyCourt(): () => void {
     if (titleEl) {
       titleEl.dataset.cardPreview = m.name;
       titleEl.style.cursor = 'help';
-      titleEl.textContent = m.name + (m.sideboarded ? ' (Sideboarded)' : '');
+      titleEl.textContent =
+        m.name +
+        (m.sideboarded
+          ? ' (Sideboarded)'
+          : graveyardTrait
+            ? ' (In the Graveyard)'
+            : '');
     }
     const modalPips = byId('minion-modal-pips');
     if (modalPips) modalPips.innerHTML = renderPips(m.colors, m.manaCost);
@@ -1266,8 +1279,19 @@ export function mountLegacyCourt(): () => void {
 
     const statsEl = byId('minion-modal-stats');
     if (statsEl) {
+      const graveyardBanner = graveyardTrait
+        ? `<div class="mt-2 px-2.5 py-2 rounded-lg border border-dashed border-[var(--error)]/50 bg-[var(--card)] text-xs flex items-start gap-2">
+            <span>⚰️</span>
+            <div class="min-w-0">
+              <div class="font-semibold" style="color:var(--error)">In the Graveyard (${graveyardTrait.turns}t remaining)</div>
+              <div class="text-[var(--muted-foreground)]">Hit 0 toughness and tumbled into the Crypts. Active temporary modifiers were cleared, and they hold a grudge against ${esc(state.commander.name)}.</div>
+            </div>
+          </div>`
+        : '';
       statsEl.innerHTML =
-        renderPTStatCards(m, m.id, 'bg-[var(--card)]') + renderCreatureAbilityBadges(m);
+        renderPTStatCards(m, m.id, 'bg-[var(--card)]') +
+        renderCreatureAbilityBadges(m) +
+        graveyardBanner;
     }
 
     const traitsEl = byId('minion-modal-traits');
