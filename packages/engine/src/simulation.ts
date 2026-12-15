@@ -3,6 +3,7 @@ import { computeCreatureProfile, entityHasAbility, getEntityProfile } from './cr
 import { PRESET_DECKS } from './data/presets.js';
 import { TRAITS } from './data/traits.js';
 import { directNextEvent } from './events/index.js';
+import { checkZeroToughnessDeaths } from './graveyard.js';
 import { addMemory, addTempTrait, logChronicle } from './mutations.js';
 import { computeOpinion, computePairOpinion, getEffectiveStats } from './opinion.js';
 import { clamp, fmtSigned, hashStr } from './utils.js';
@@ -206,11 +207,16 @@ export function resolveEventChoice(
   }
   const outcome = choice.run();
   state.eventResolved = true;
-  state.eventOutcomeText = outcome;
   const eventLabel = state.currentEvent.featuredCard?.name || state.currentEvent.spell.name;
   logChronicle(state, `[${eventLabel}] ${outcome}`, 'neutral');
+  const graveyardTransitions = checkZeroToughnessDeaths(state);
+  const fullOutcome =
+    graveyardTransitions.length > 0
+      ? `${outcome} ${graveyardTransitions.map((t) => t.message).join(' ')}`
+      : outcome;
+  state.eventOutcomeText = fullOutcome;
   const milestone = checkMilestones(state);
-  return { outcome, milestone };
+  return { outcome: fullOutcome, milestone };
 }
 
 export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null } {
@@ -233,9 +239,13 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
   // 1. Tick down temporary traits & memories
   const tickTemp = (ent: Entity, isCmdr: boolean) => {
     const expired: string[] = [];
+    let returnedFromGraveyard = false;
     ent.tempTraits = ent.tempTraits.filter((t) => {
       t.turns--;
       if (t.turns <= 0) {
+        if (t.id === 'in_the_graveyard') {
+          returnedFromGraveyard = true;
+        }
         expired.push(TRAITS[t.id]?.name || t.id);
         return false;
       }
@@ -243,6 +253,12 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
     });
     if (isCmdr && expired.length) {
       logChronicle(state, `${ent.name} is no longer ${expired.join(', ')}.`, 'neutral');
+    } else if (!isCmdr && returnedFromGraveyard) {
+      logChronicle(
+        state,
+        `🪦 ${ent.name} climbed back up from the Crypts and rejoined the Great Hall!`,
+        'neutral',
+      );
     }
   };
   tickTemp(state.commander, true);
@@ -487,7 +503,10 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
     logChronicle(state, msg, 'bad');
   }
 
-  // 7. Prune stale item custody entries if a holder left or was benched
+  // 7. State-based toughness check (catches spontaneous debuffs like Overworked)
+  checkZeroToughnessDeaths(state);
+
+  // 8. Prune stale item custody entries if a holder left or was benched
   if (state.itemCustody) {
     const activeIds = new Set([state.commander.id, ...active.map((m) => m.id)]);
     for (const [itemKey, holderId] of Object.entries(state.itemCustody)) {
@@ -710,6 +729,13 @@ export function performMinionAction(
   }
 
   logChronicle(state, msg, tone);
+  const graveyardTransitions = checkZeroToughnessDeaths(state);
+  if (graveyardTransitions.length > 0) {
+    return {
+      message: `${msg} ${graveyardTransitions.map((t) => t.message).join(' ')}`,
+      tone: 'bad',
+    };
+  }
   return { message: msg, tone };
 }
 

@@ -7,6 +7,7 @@ export * from './mutations.js';
 export * from './creatureProfile.js';
 export * from './classifier.js';
 export * from './opinion.js';
+export * from './graveyard.js';
 export * from './events/index.js';
 export * from './parser.js';
 export * from './simulation.js';

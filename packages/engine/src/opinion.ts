@@ -152,6 +152,20 @@ export function computeOpinion(
     if (temp.id === 'drunk_on_treasure') add('Drunk on Treasure (loves everyone)', 14, 'temp');
     if (temp.id === 'vibing') add('Unbothered & Vibing', 12, 'temp');
     if (temp.id === 'goaded') add('Goaded & irritated', -10, 'temp');
+    if (temp.id === 'in_the_graveyard') {
+      const mProf = getEntityProfile(minion);
+      const likesCrypts =
+        minion.permTraits.includes('undying') ||
+        mProf.abilityTags.includes('death_trigger') ||
+        mProf.abilityTags.includes('graveyard_recursion');
+      add(
+        likesCrypts
+          ? 'Chilling in the Crypts (In the Graveyard)'
+          : 'Sent to the Crypts (In the Graveyard)',
+        likesCrypts ? -12 : -26,
+        'temp',
+      );
+    }
   }
 
   // 6. Court Office role (reacts to MTG stats & abilities)
