@@ -7,8 +7,10 @@ import type {
   CastleFlagValue,
   ChronicleEntry,
   ChronicleTone,
+  CoalitionFaction,
   Entity,
   GameState,
+  MinionRelation,
   PendingFollowUp,
   Plot,
   SpellCard,
@@ -33,6 +35,8 @@ export interface SerializedCampaignState {
   eventResolved: boolean;
   eventOutcomeText: string;
   plots: Plot[];
+  relations?: MinionRelation[];
+  coalitions?: CoalitionFaction[];
   pairMods: Record<string, number>;
   chronicle: ChronicleEntry[];
   milestoneShown: string | null;
@@ -151,6 +155,20 @@ export function serializeGameState(
       leaderId: p.leaderId,
       title: p.title,
       progress: p.progress,
+    })),
+    relations: (state.relations ?? []).map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      memberIds: [r.memberIds[0], r.memberIds[1]],
+      formedTurn: r.formedTurn,
+      label: r.label,
+    })),
+    coalitions: (state.coalitions ?? []).map((c) => ({
+      id: c.id,
+      name: c.name,
+      memberIds: [...c.memberIds],
+      progress: c.progress,
+      formedTurn: c.formedTurn,
     })),
     pairMods: { ...state.pairMods },
     chronicle: state.chronicle.map((c) => ({
@@ -295,6 +313,48 @@ export function deserializeGameState(raw: unknown): DeserializedCampaign | null 
   const maxAp = typeof raw.maxAp === 'number' && Number.isFinite(raw.maxAp) && raw.maxAp >= 1 ? raw.maxAp : 2;
   const ap = typeof raw.ap === 'number' && Number.isFinite(raw.ap) ? clamp(raw.ap, 0, maxAp) : maxAp;
 
+  const relations: MinionRelation[] = Array.isArray(raw.relations)
+    ? raw.relations
+        .filter(
+          (r): r is MinionRelation =>
+            isObjectRecord(r) &&
+            typeof r.id === 'string' &&
+            (r.kind === 'alliance' || r.kind === 'rivalry') &&
+            Array.isArray(r.memberIds) &&
+            r.memberIds.length === 2 &&
+            typeof r.memberIds[0] === 'string' &&
+            typeof r.memberIds[1] === 'string' &&
+            typeof r.formedTurn === 'number',
+        )
+        .map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          memberIds: [r.memberIds[0], r.memberIds[1]] as [string, string],
+          formedTurn: Math.floor(r.formedTurn),
+          label: typeof r.label === 'string' ? r.label : undefined,
+        }))
+    : [];
+
+  const coalitions: CoalitionFaction[] = Array.isArray(raw.coalitions)
+    ? raw.coalitions
+        .filter(
+          (c): c is CoalitionFaction =>
+            isObjectRecord(c) &&
+            typeof c.id === 'string' &&
+            typeof c.name === 'string' &&
+            Array.isArray(c.memberIds) &&
+            typeof c.progress === 'number' &&
+            typeof c.formedTurn === 'number',
+        )
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          memberIds: c.memberIds.filter((id): id is string => typeof id === 'string'),
+          progress: clamp(c.progress, 0, 100),
+          formedTurn: Math.floor(c.formedTurn),
+        }))
+    : [];
+
   const state: GameState = {
     deckName: raw.deckName,
     turn: Math.floor(raw.turn),
@@ -315,6 +375,8 @@ export function deserializeGameState(raw: unknown): DeserializedCampaign | null 
     eventResolved: Boolean(raw.eventResolved),
     eventOutcomeText: typeof raw.eventOutcomeText === 'string' ? raw.eventOutcomeText : '',
     plots,
+    relations,
+    coalitions,
     pairMods,
     chronicle,
     milestoneShown: typeof raw.milestoneShown === 'string' ? raw.milestoneShown : null,

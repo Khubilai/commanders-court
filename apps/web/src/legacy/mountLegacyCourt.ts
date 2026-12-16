@@ -23,12 +23,16 @@ import {
   fmtSigned,
   formatChronicleMarkdown,
   formatSharedChronicleMarkdown,
+  getAlliesForEntity,
+  getCoalitionForEntity,
   getConflictingPermTrait,
   getEffectiveStats,
   getEntityProfile,
+  getRivalsForEntity,
   hashStr,
   isInGraveyard,
   loadPresetDeckState,
+  mediateRivalry as engineMediateRivalry,
   moveMinionToSpellbook as engineMoveMinionToSpellbook,
   opinionMoodLabel,
   parseDeckText,
@@ -36,6 +40,7 @@ import {
   rallyThe99,
   resolveEventChoice,
   serializeGameState,
+  stokeRivalry as engineStokeRivalry,
   togglePermanentTrait,
   toggleSideboard as engineToggleSideboard,
   tryEnrichWithScryfall,
@@ -869,34 +874,106 @@ export function mountLegacyCourt(): () => void {
         .join('');
     }
 
+    const coalitions = state.coalitions ?? [];
+    const relations = state.relations ?? [];
+    const rivalries = relations.filter((r) => r.kind === 'rivalry');
+    const alliances = relations.filter((r) => r.kind === 'alliance');
+
     const plotBadge = byId('plot-count-badge');
     if (plotBadge) {
-      plotBadge.textContent = `${state.plots.length} plot${state.plots.length === 1 ? '' : 's'}`;
+      const parts = [`${state.plots.length} plot${state.plots.length === 1 ? '' : 's'}`];
+      if (coalitions.length > 0) {
+        parts.push(`${coalitions.length} coalition`);
+      } else if (rivalries.length > 0) {
+        parts.push(`${rivalries.length} rivalr${rivalries.length === 1 ? 'y' : 'ies'}`);
+      }
+      plotBadge.textContent = parts.join(' · ');
     }
     const plotsEl = byId('active-plots-list');
     if (plotsEl) {
-      if (state.plots.length === 0) {
-        plotsEl.innerHTML = `<div class="text-xs text-[var(--muted-foreground)]">No active mutiny plots. Keep minions above -35 opinion to stay safe.</div>`;
-      } else {
-        plotsEl.innerHTML = state.plots
-          .map((p) => {
-            const leader = state!.minions.find((m) => m.id === p.leaderId);
-            return `<div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-1.5">
-            <div class="flex items-center justify-between gap-2 text-xs">
-              <span class="font-semibold" style="color:var(--error)">⚠ ${esc(p.title)}</span>
-              <span class="font-mono tabular-nums">${Math.min(99, p.progress)}%</span>
-            </div>
-            <div class="h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden">
-              <div class="h-full rounded-full" style="width:${Math.min(100, p.progress)}%; background: var(--error);"></div>
-            </div>
-            <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
-              <span>Led by ${leader ? `<span class="card-ref" data-card-preview="${esc(leader.name)}">${esc(leader.name)}</span>` : 'Rebels'}</span>
-              ${leader ? `<button type="button" data-open-minion="${leader.id}" data-card-preview="${esc(leader.name)}" class="text-[var(--link)] hover:underline cursor-pointer">Confront →</button>` : ''}
-            </div>
-          </div>`;
-          })
+      const blocks: string[] = [];
+
+      for (const c of coalitions) {
+        const members = c.memberIds
+          .map((id) => state!.minions.find((m) => m.id === id && !m.sideboarded))
+          .filter((m): m is Entity => Boolean(m));
+        const memberHtml = members
+          .slice(0, 4)
+          .map(
+            (m) =>
+              `<button type="button" data-open-minion="${m.id}" data-card-preview="${esc(m.name)}" class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] hover:underline cursor-pointer">${esc(m.name)}</button>`,
+          )
           .join('');
+        blocks.push(`<div class="p-2.5 rounded-lg border border-dashed border-[var(--error)]/60 bg-[var(--content)] space-y-1.5">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="font-bold" style="color:var(--error)">⚑ ${esc(c.name)}</span>
+            <span class="font-mono font-semibold tabular-nums" style="color:var(--error)">${Math.min(99, c.progress)}%</span>
+          </div>
+          <div class="h-2 rounded-full bg-[var(--secondary)] overflow-hidden">
+            <div class="h-full rounded-full" style="width:${Math.min(100, c.progress)}%; background: var(--error);"></div>
+          </div>
+          <div class="text-xs text-[var(--muted-foreground)]">${members.length} hostile minions united in a mutiny bloc:</div>
+          <div class="flex flex-wrap gap-1">${memberHtml}${members.length > 4 ? `<span class="text-xs text-[var(--muted-foreground)]">+${members.length - 4} more</span>` : ''}</div>
+        </div>`);
       }
+
+      for (const p of state.plots) {
+        const leader = state!.minions.find((m) => m.id === p.leaderId);
+        blocks.push(`<div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-1.5">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="font-semibold" style="color:var(--error)">⚠ ${esc(p.title)}</span>
+            <span class="font-mono tabular-nums">${Math.min(99, p.progress)}%</span>
+          </div>
+          <div class="h-1.5 rounded-full bg-[var(--secondary)] overflow-hidden">
+            <div class="h-full rounded-full" style="width:${Math.min(100, p.progress)}%; background: var(--error);"></div>
+          </div>
+          <div class="flex items-center justify-between text-xs text-[var(--muted-foreground)]">
+            <span>Led by ${leader ? `<span class="card-ref" data-card-preview="${esc(leader.name)}">${esc(leader.name)}</span>` : 'Rebels'}</span>
+            ${leader ? `<button type="button" data-open-minion="${leader.id}" data-card-preview="${esc(leader.name)}" class="text-[var(--link)] hover:underline cursor-pointer">Confront →</button>` : ''}
+          </div>
+        </div>`);
+      }
+
+      if (rivalries.length > 0 || alliances.length > 0) {
+        const canAct = state.ap > 0;
+        const rivalryRows = rivalries
+          .slice(0, 2)
+          .map((r) => {
+            const a = state!.minions.find((m) => m.id === r.memberIds[0] && !m.sideboarded);
+            const b = state!.minions.find((m) => m.id === r.memberIds[1] && !m.sideboarded);
+            if (!a || !b) return '';
+            return `<div class="pt-1.5 border-t border-[var(--card-border)] first:border-0 first:pt-0 space-y-1">
+              <div class="text-xs flex items-center gap-1 flex-wrap">
+                <span style="color:var(--warning)">⚔️</span>
+                <button type="button" data-open-minion="${a.id}" data-card-preview="${esc(a.name)}" class="font-semibold hover:underline cursor-pointer">${esc(a.name)}</button>
+                <span class="text-[var(--muted-foreground)]">vs.</span>
+                <button type="button" data-open-minion="${b.id}" data-card-preview="${esc(b.name)}" class="font-semibold hover:underline cursor-pointer">${esc(b.name)}</button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button type="button" data-mediate-pair="${a.id}::${b.id}" ${canAct ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🕊️ Mediate (1 AP)</button>
+                <button type="button" data-stoke-pair="${a.id}::${b.id}" ${canAct ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke (1 AP)</button>
+              </div>
+            </div>`;
+          })
+          .filter(Boolean)
+          .join('');
+        const allianceSummary =
+          alliances.length > 0
+            ? `<div class="text-xs text-[var(--muted-foreground)] ${rivalryRows ? 'pt-1.5 border-t border-[var(--card-border)]' : ''}">🤝 <span class="font-semibold" style="color:var(--success)">${alliances.length} active Alliance${alliances.length === 1 ? '' : 's'}</span> watching each other's backs in the 99.</div>`
+            : '';
+        if (rivalryRows || allianceSummary) {
+          blocks.push(`<div class="p-2.5 rounded-lg border border-[var(--border)] bg-[var(--content)] space-y-1.5">
+            <div class="text-xs font-semibold text-[var(--muted-foreground)] uppercase tracking-wider">Court Cliques &amp; Rivalries</div>
+            ${rivalryRows}
+            ${allianceSummary}
+          </div>`);
+        }
+      }
+
+      plotsEl.innerHTML =
+        blocks.length > 0
+          ? blocks.join('')
+          : `<div class="text-xs text-[var(--muted-foreground)]">No active mutiny plots or factions. Keep minions above -25 opinion to prevent coalitions.</div>`;
     }
   }
 
@@ -1186,6 +1263,9 @@ export function mountLegacyCourt(): () => void {
         const mood = opinionMoodLabel(opinion.score);
         const isPlotting = state!.plots.some((p) => p.leaderId === minion.id);
         const inGraveyard = isInGraveyard(minion);
+        const allyCount = getAlliesForEntity(state!, minion.id).length;
+        const rivalCount = getRivalsForEntity(state!, minion.id).length;
+        const inCoalition = Boolean(getCoalitionForEntity(state!, minion.id));
         const barLeft = opinion.score >= 0 ? '50%' : `${50 + opinion.score / 2}%`;
         const barWidth = `${Math.abs(opinion.score) / 2}%`;
         const barColor =
@@ -1216,6 +1296,9 @@ export function mountLegacyCourt(): () => void {
                   <span class="flex items-center gap-0.5 shrink-0">${renderPips(minion.colors, minion.manaCost)}</span>
                   ${roleTag ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]">${roleTag}</span>` : ''}
                   ${inGraveyard ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--error)">⚰️ Crypts</span>` : ''}
+                  ${inCoalition ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--error)">⚑ Coalition</span>` : ''}
+                  ${rivalCount > 0 ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--warning)">⚔️ ${rivalCount}</span>` : ''}
+                  ${allyCount > 0 ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--success)">🤝 ${allyCount}</span>` : ''}
                   ${isPlotting ? `<span class="text-xs px-1.5 py-0.5 rounded bg-[var(--secondary)] font-semibold" style="color:var(--error)">Plotting!</span>` : ''}
                 </div>
                 <div class="text-xs text-[var(--muted-foreground)] truncate">${esc(minion.types.replace(/^Legendary /, ''))}</div>
@@ -1364,10 +1447,68 @@ export function mountLegacyCourt(): () => void {
       .sort((a, b) => b.score - a.score);
     const best = peers[0];
     const worst = peers[peers.length - 1];
+    const allies = getAlliesForEntity(state, m.id);
+    const rivals = getRivalsForEntity(state, m.id);
+    const coalition = getCoalitionForEntity(state, m.id);
+    const canMediateOrStoke = state.ap > 0 && !m.sideboarded;
+
     const socialEl = byId('minion-modal-social');
     if (socialEl) {
+      const coalitionHtml = coalition
+        ? `<div class="p-2 rounded-lg border border-dashed border-[var(--error)]/60 bg-[var(--card)] text-xs space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold" style="color:var(--error)">⚑ ${esc(coalition.name)}</span>
+              <span class="font-mono font-semibold" style="color:var(--error)">${Math.min(99, coalition.progress)}% mutiny</span>
+            </div>
+            <div class="text-[var(--muted-foreground)]">United with ${Math.max(0, coalition.memberIds.length - 1)} other hostile minions against ${esc(state.commander.name)}.</div>
+          </div>`
+        : '';
+
+      const alliesHtml = allies.length
+        ? `<div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1.5">
+            <div class="text-xs font-semibold" style="color:var(--success)">🤝 Active Alliances (defend each other in Events)</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${allies
+                .map((ally) => {
+                  const pScore = computePairOpinion(m, ally, state!.pairMods);
+                  return `<button type="button" data-open-minion="${ally.id}" data-card-preview="${esc(ally.name)}" class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer">
+                    <span class="font-semibold">${esc(ally.name)}</span>
+                    <span class="font-mono" style="color:var(--success)">${fmtSigned(pScore)}</span>
+                  </button>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+      const rivalsHtml = rivals.length
+        ? `<div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-2">
+            <div class="text-xs font-semibold" style="color:var(--error)">⚔️ Active Rivalries (spawn petty-feud events)</div>
+            ${rivals
+              .map((rival) => {
+                const pScore = computePairOpinion(m, rival, state!.pairMods);
+                return `<div class="space-y-1 pt-1.5 border-t border-[var(--card-border)] first:border-0 first:pt-0">
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <button type="button" data-open-minion="${rival.id}" data-card-preview="${esc(rival.name)}" class="font-semibold hover:underline cursor-pointer truncate">${esc(rival.name)}</button>
+                    <span class="font-mono font-semibold" style="color:var(--error)">${fmtSigned(pScore)}</span>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" data-mediate-pair="${m.id}::${rival.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🕊️ Mediate (1 AP)</button>
+                    <button type="button" data-stoke-pair="${m.id}::${rival.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke (1 AP)</button>
+                  </div>
+                </div>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+      const worstAlreadyRival = worst ? rivals.some((r) => r.id === worst.peer.id) : false;
+
       socialEl.innerHTML = peers.length
         ? `
+        ${coalitionHtml}
+        ${alliesHtml}
+        ${rivalsHtml}
         <div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)]">
           <div class="text-[var(--muted-foreground)]">Closest Buddy in the 99</div>
           <div class="flex items-center justify-between mt-0.5">
@@ -1377,12 +1518,19 @@ export function mountLegacyCourt(): () => void {
         </div>
         ${
           worst && worst.peer.id !== best.peer.id
-            ? `<div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)]">
+            ? `<div class="p-2 rounded-lg bg-[var(--card)] border border-[var(--card-border)] space-y-1.5">
           <div class="text-[var(--muted-foreground)]">Biggest Rival in the 99</div>
           <div class="flex items-center justify-between mt-0.5">
             <span class="font-semibold truncate card-ref" data-card-preview="${esc(worst.peer.name)}">${esc(worst.peer.name)}</span>
             <span class="font-mono font-semibold" style="color:${worst.score < 0 ? 'var(--error)' : 'var(--muted-foreground)'}">${fmtSigned(worst.score)}</span>
           </div>
+          ${
+            !worstAlreadyRival
+              ? `<div class="flex items-center gap-1.5 pt-1">
+                  <button type="button" data-stoke-pair="${m.id}::${worst.peer.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke Rivalry (1 AP)</button>
+                </div>`
+              : ''
+          }
         </div>`
             : ''
         }
@@ -3162,6 +3310,34 @@ Spells:
           showFeedbackBox(res.message, res.tone);
           persistCurrentReign();
           renderAll();
+        }
+        return;
+      }
+
+      const mediateBtn = target.closest<HTMLElement>('[data-mediate-pair]');
+      if (mediateBtn && state && mediateBtn.dataset.mediatePair) {
+        const [idA, idB] = mediateBtn.dataset.mediatePair.split('::');
+        if (idA && idB) {
+          const res = engineMediateRivalry(state, idA, idB);
+          if (res) {
+            showFeedbackBox(res.message, res.tone);
+            persistCurrentReign();
+            renderAll();
+          }
+        }
+        return;
+      }
+
+      const stokeBtn = target.closest<HTMLElement>('[data-stoke-pair]');
+      if (stokeBtn && state && stokeBtn.dataset.stokePair) {
+        const [idA, idB] = stokeBtn.dataset.stokePair.split('::');
+        if (idA && idB) {
+          const res = engineStokeRivalry(state, idA, idB);
+          if (res) {
+            showFeedbackBox(res.message, res.tone);
+            persistCurrentReign();
+            renderAll();
+          }
         }
         return;
       }

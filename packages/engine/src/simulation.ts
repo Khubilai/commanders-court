@@ -3,6 +3,10 @@ import { computeCreatureProfile, entityHasAbility, getEntityProfile } from './cr
 import { PRESET_DECKS } from './data/presets.js';
 import { TRAITS } from './data/traits.js';
 import { directNextEvent } from './events/index.js';
+import {
+  applyAllianceDefenseReactions,
+  syncFactionsAndRelations,
+} from './factions.js';
 import { checkZeroToughnessDeaths } from './graveyard.js';
 import { addMemory, addTempTrait, logChronicle } from './mutations.js';
 import { computeOpinion, computePairOpinion, getEffectiveStats } from './opinion.js';
@@ -138,6 +142,8 @@ export function createInitialState(
     eventResolved: false,
     eventOutcomeText: '',
     plots: [],
+    relations: [],
+    coalitions: [],
     pairMods: {},
     chronicle: [],
     milestoneShown: null,
@@ -146,6 +152,8 @@ export function createInitialState(
     itemCustody: {},
     pendingFollowUps: [],
   };
+
+  syncFactionsAndRelations(state, { silent: true });
 
   logChronicle(
     state,
@@ -206,6 +214,17 @@ export function resolveEventChoice(
   const choice = state.currentEvent.choices[choiceIdx];
   if (!choice) return null;
 
+  // Snapshot featured minions' opinion before resolution so Allies can defend them
+  const beforeScores = new Map<string, number>();
+  for (const featuredMinion of [state.currentEvent.m1, state.currentEvent.m2]) {
+    if (featuredMinion && !featuredMinion.sideboarded) {
+      beforeScores.set(
+        featuredMinion.id,
+        computeOpinion(featuredMinion, state.commander, state).score,
+      );
+    }
+  }
+
   if (choice.stressDelta) {
     state.stress = clamp(state.stress + choice.stressDelta, 0, 100);
   }
@@ -214,10 +233,10 @@ export function resolveEventChoice(
   const eventLabel = state.currentEvent.featuredCard?.name || state.currentEvent.spell.name;
   logChronicle(state, `[${eventLabel}] ${outcome}`, 'neutral');
   const graveyardTransitions = checkZeroToughnessDeaths(state);
-  const fullOutcome =
-    graveyardTransitions.length > 0
-      ? `${outcome} ${graveyardTransitions.map((t) => t.message).join(' ')}`
-      : outcome;
+  const allianceNotes = applyAllianceDefenseReactions(state, beforeScores);
+  syncFactionsAndRelations(state);
+  const extras = [...graveyardTransitions.map((t) => t.message), ...allianceNotes];
+  const fullOutcome = extras.length > 0 ? `${outcome} ${extras.join(' ')}` : outcome;
   state.eventOutcomeText = fullOutcome;
   const milestone = checkMilestones(state);
   return { outcome: fullOutcome, milestone };
@@ -510,7 +529,10 @@ export function advanceTurn(state: GameState): { milestone: MilestoneInfo | null
   // 7. State-based toughness check (catches spontaneous debuffs like Overworked)
   checkZeroToughnessDeaths(state);
 
-  // 8. Prune stale item custody entries if a holder left or was benched
+  // 8. Sync minion Alliances, Rivalries, and advance Coalition Faction mutiny progress
+  syncFactionsAndRelations(state, { advanceCoalitions: true });
+
+  // 9. Prune stale item custody entries if a holder left or was benched
   if (state.itemCustody) {
     const activeIds = new Set([state.commander.id, ...active.map((m) => m.id)]);
     for (const [itemKey, holderId] of Object.entries(state.itemCustody)) {
@@ -830,6 +852,7 @@ export function toggleSideboard(state: GameState, minionId: string): boolean {
     addMemory(m, 'Welcomed back from Sideboard', 12, 4);
     logChronicle(state, `You summoned ${m.name} back from the Sideboard into the main deck!`, 'good');
   }
+  syncFactionsAndRelations(state, { silent: true });
   return true;
 }
 
@@ -861,6 +884,7 @@ export function moveMinionToSpellbook(state: GameState, minionId: string): boole
     `Moved ${m.name} out of the Court and into the Spellbook (Event Pool).`,
     'neutral',
   );
+  syncFactionsAndRelations(state, { silent: true });
   return true;
 }
 
