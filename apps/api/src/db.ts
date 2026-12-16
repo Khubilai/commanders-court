@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ChronicleEntry, ClassifiedCard, SavedDeck, ScryfallCardData } from '@commanders-court/engine';
+import type {
+  CardPrinting,
+  ChronicleEntry,
+  ClassifiedCard,
+  SavedDeck,
+  ScryfallCardData,
+} from '@commanders-court/engine';
 
 export interface SavedCampaignSummary {
   id: string;
@@ -56,6 +62,12 @@ export class CourtDatabase {
         updated_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS card_printings_cache (
+        name_key TEXT PRIMARY KEY,
+        printings_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS image_cache (
         cache_key TEXT PRIMARY KEY,
         content_type TEXT NOT NULL,
@@ -93,15 +105,15 @@ export class CourtDatabase {
     `);
   }
 
-  getCachedCards(names: string[]): Map<string, ScryfallCardData> {
+  getCachedCards(keys: string[]): Map<string, ScryfallCardData> {
     const result = new Map<string, ScryfallCardData>();
-    if (names.length === 0) return result;
+    if (keys.length === 0) return result;
     const cutoff = Date.now() - CARD_CACHE_TTL_MS;
     const stmt = this.db.prepare(
       'SELECT card_json, updated_at FROM card_cache WHERE name_key = ?',
     );
-    for (const rawName of names) {
-      const key = rawName.trim().toLowerCase();
+    for (const rawKey of keys) {
+      const key = rawKey.trim().toLowerCase();
       if (!key) continue;
       const row = stmt.get(key) as { card_json: string; updated_at: number } | undefined;
       if (row && row.updated_at >= cutoff) {
@@ -115,8 +127,9 @@ export class CourtDatabase {
     return result;
   }
 
-  upsertCachedCards(cards: ScryfallCardData[]): void {
+  upsertCachedCards(cards: ScryfallCardData[], options: { indexByName?: boolean } = {}): void {
     if (cards.length === 0) return;
+    const indexByName = options.indexByName ?? true;
     const now = Date.now();
     const stmt = this.db.prepare(
       'INSERT INTO card_cache (name_key, card_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(name_key) DO UPDATE SET card_json = excluded.card_json, updated_at = excluded.updated_at',
@@ -125,16 +138,61 @@ export class CourtDatabase {
       if (!card?.name) continue;
       const serialized = JSON.stringify(card);
       const fullKey = card.name.toLowerCase();
-      stmt.run(fullKey, serialized, now);
-      if (card.name.includes(' // ')) {
-        const frontKey = card.name.split(' // ')[0].trim().toLowerCase();
-        stmt.run(frontKey, serialized, now);
+      if (indexByName) {
+        stmt.run(fullKey, serialized, now);
+        if (card.name.includes(' // ')) {
+          const frontKey = card.name.split(' // ')[0].trim().toLowerCase();
+          stmt.run(frontKey, serialized, now);
+        }
+      }
+      if (card.id) {
+        stmt.run(`id:${card.id.toLowerCase()}`, serialized, now);
+      }
+      if (card.set && card.collector_number) {
+        stmt.run(
+          `print:${card.set.toLowerCase()}:${card.collector_number.toLowerCase()}`,
+          serialized,
+          now,
+        );
+      }
+      if (card.set) {
+        stmt.run(`nameset:${fullKey}|${card.set.toLowerCase()}`, serialized, now);
       }
     }
   }
 
-  getCachedImage(name: string, version: CardImageVersion): CachedCardImage | null {
-    const clean = name.trim().toLowerCase();
+  getCachedPrintings(name: string): CardPrinting[] | null {
+    const key = name.trim().toLowerCase();
+    if (!key) return null;
+    const cutoff = Date.now() - CARD_CACHE_TTL_MS;
+    const row = this.db
+      .prepare('SELECT printings_json, updated_at FROM card_printings_cache WHERE name_key = ?')
+      .get(key) as { printings_json: string; updated_at: number } | undefined;
+    if (!row || row.updated_at < cutoff) return null;
+    try {
+      const parsed = JSON.parse(row.printings_json);
+      return Array.isArray(parsed) ? (parsed as CardPrinting[]) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  upsertCachedPrintings(name: string, printings: CardPrinting[]): void {
+    const key = name.trim().toLowerCase();
+    if (!key) return;
+    this.db
+      .prepare(
+        `INSERT INTO card_printings_cache (name_key, printings_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(name_key) DO UPDATE SET
+           printings_json = excluded.printings_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(key, JSON.stringify(printings), Date.now());
+  }
+
+  getCachedImage(nameOrKey: string, version: CardImageVersion): CachedCardImage | null {
+    const clean = nameOrKey.trim().toLowerCase();
     if (!clean) return null;
     const key = `${version}:${clean}`;
     const cutoff = Date.now() - IMAGE_CACHE_TTL_MS;
@@ -147,8 +205,13 @@ export class CourtDatabase {
     return { contentType: row.content_type, data: bytes };
   }
 
-  upsertCachedImage(name: string, version: CardImageVersion, contentType: string, data: Uint8Array): void {
-    const clean = name.trim().toLowerCase();
+  upsertCachedImage(
+    nameOrKey: string,
+    version: CardImageVersion,
+    contentType: string,
+    data: Uint8Array,
+  ): void {
+    const clean = nameOrKey.trim().toLowerCase();
     if (!clean || data.byteLength === 0) return;
     const key = `${version}:${clean}`;
     this.db

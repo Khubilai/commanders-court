@@ -4,9 +4,14 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { z } from 'zod';
-import type { ScryfallCardData } from '@commanders-court/engine';
+import type { CardLookupDescriptor, ScryfallCardData } from '@commanders-court/engine';
 import { CourtDatabase, type CardImageVersion } from './db.js';
-import { fetchScryfallCardImage, fetchScryfallCollection } from './scryfall.js';
+import {
+  fetchScryfallCardImage,
+  fetchScryfallCardPrintings,
+  fetchScryfallCollection,
+  fetchScryfallCollectionDescriptors,
+} from './scryfall.js';
 
 export interface CreateAppOptions {
   db: CourtDatabase;
@@ -14,13 +19,32 @@ export interface CreateAppOptions {
   fetchImpl?: typeof fetch;
 }
 
-const cardCollectionSchema = z.object({
-  names: z.array(z.string().min(1).max(200)).min(1).max(150),
+const cardDescriptorSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  set: z.string().trim().max(12).nullable().optional(),
+  collectorNumber: z.string().trim().max(24).nullable().optional(),
+  scryfallId: z.string().trim().max(64).nullable().optional(),
+});
+
+const cardCollectionSchema = z
+  .object({
+    names: z.array(z.string().min(1).max(200)).min(1).max(150).optional(),
+    cards: z.array(cardDescriptorSchema).min(1).max(150).optional(),
+  })
+  .refine((v) => (v.names && v.names.length > 0) || (v.cards && v.cards.length > 0), {
+    message: 'Either names or cards must be provided',
+  });
+
+const cardPrintingsQuerySchema = z.object({
+  name: z.string().trim().min(1).max(200),
 });
 
 const cardImageQuerySchema = z.object({
   name: z.string().trim().min(1).max(200),
   version: z.enum(['art_crop', 'normal']).default('art_crop'),
+  set: z.string().trim().max(12).optional(),
+  collectorNumber: z.string().trim().max(24).optional(),
+  scryfallId: z.string().trim().max(64).optional(),
 });
 
 const cardImagesBatchSchema = z.object({
@@ -87,6 +111,19 @@ const cardFunctionTagSchema = z.enum([
   'utility_land',
 ]);
 
+const cardThemeTagSchema = z.enum([
+  'feast',
+  'blood_ritual',
+  'heist_bribe',
+  'duel_trial',
+  'storm_cataclysm',
+  'necromancy',
+  'alchemy_brew',
+  'diplomacy_vow',
+  'arcane_time',
+  'wild_hunt',
+]);
+
 const classifiedCardSchema = z.object({
   name: z.string().trim().min(1).max(200),
   cat: z.enum(['creature', 'instant', 'sorcery', 'artifact', 'enchantment', 'planeswalker', 'land']),
@@ -98,6 +135,10 @@ const classifiedCardSchema = z.object({
   artUrl: z.string().max(500).nullable(),
   imageUrl: z.string().max(500).nullable().optional(),
   manaCost: z.string().max(100).nullable().optional(),
+  cmc: z.number().nullable().optional(),
+  oracleText: z.string().max(2000).nullable().optional(),
+  flavorText: z.string().max(1000).nullable().optional(),
+  keywords: z.array(z.string().max(64)).max(30).optional(),
   stats: z
     .object({
       power: z.number(),
@@ -109,6 +150,12 @@ const classifiedCardSchema = z.object({
   traits: z.array(z.string().max(64)).nullable(),
   wing: castleWingSchema.optional(),
   functionTags: z.array(cardFunctionTagSchema).max(20).optional(),
+  themeTags: z.array(cardThemeTagSchema).max(10).optional(),
+  set: z.string().max(12).nullable().optional(),
+  setName: z.string().max(120).nullable().optional(),
+  collectorNumber: z.string().max(24).nullable().optional(),
+  scryfallId: z.string().max(64).nullable().optional(),
+  artist: z.string().max(120).nullable().optional(),
 });
 
 const saveDeckSchema = z.object({
@@ -119,6 +166,15 @@ const saveDeckSchema = z.object({
   spells: z.array(classifiedCardSchema).max(150),
 });
 
+function descriptorCacheKey(d: CardLookupDescriptor): string {
+  if (d.scryfallId) return `id:${d.scryfallId.toLowerCase()}`;
+  if (d.set && d.collectorNumber) {
+    return `print:${d.set.toLowerCase()}:${d.collectorNumber.toLowerCase()}`;
+  }
+  if (d.set) return `nameset:${d.name.toLowerCase()}|${d.set.toLowerCase()}`;
+  return d.name.toLowerCase();
+}
+
 export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch }: CreateAppOptions) {
   const app = new Hono();
   const inFlightImages = new Map<string, Promise<{ contentType: string; data: Uint8Array } | null>>();
@@ -128,7 +184,7 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
     return c.json({
       status: 'ok',
       service: 'commanders-court-api',
-      version: '0.2.0',
+      version: '0.3.0',
       ...stats,
     });
   });
@@ -140,25 +196,64 @@ export function createApp({ db, webDistDir = null, fetchImpl = globalThis.fetch 
       return c.json({ error: 'Invalid request body', details: parsed.error.flatten() }, 400);
     }
 
-    const uniqueNames = [...new Set(parsed.data.names.map((n) => n.trim()).filter(Boolean))];
-    const cachedMap = db.getCachedCards(uniqueNames);
-    const missingNames = uniqueNames.filter((name) => !cachedMap.has(name.toLowerCase()));
+    const hasDescriptors = Boolean(parsed.data.cards && parsed.data.cards.length > 0);
+    const descriptors: CardLookupDescriptor[] = hasDescriptors
+      ? parsed.data.cards!
+      : [...new Set((parsed.data.names ?? []).map((n) => n.trim()).filter(Boolean))].map(
+          (name) => ({ name }),
+        );
+
+    const lookupKeys = descriptors.map(descriptorCacheKey);
+    const cachedMap = db.getCachedCards(lookupKeys);
+    const missingDescriptors = descriptors.filter(
+      (d) => !cachedMap.has(descriptorCacheKey(d)),
+    );
 
     let fetchedCards: ScryfallCardData[] = [];
-    if (missingNames.length > 0) {
-      fetchedCards = await fetchScryfallCollection(missingNames, fetchImpl);
-      db.upsertCachedCards(fetchedCards);
+    if (missingDescriptors.length > 0) {
+      const hasPrintingRequests = missingDescriptors.some(
+        (d) => d.set || d.collectorNumber || d.scryfallId,
+      );
+      fetchedCards = hasPrintingRequests
+        ? await fetchScryfallCollectionDescriptors(missingDescriptors, fetchImpl)
+        : await fetchScryfallCollection(
+            missingDescriptors.map((d) => d.name),
+            fetchImpl,
+          );
+      // Do not overwrite generic name cache when fetching explicit alternate printings
+      db.upsertCachedCards(fetchedCards, { indexByName: !hasPrintingRequests });
     }
 
     const deduped = new Map<string, ScryfallCardData>();
-    for (const card of cachedMap.values()) deduped.set(card.name.toLowerCase(), card);
-    for (const card of fetchedCards) deduped.set(card.name.toLowerCase(), card);
+    const cardOutputKey = (card: ScryfallCardData) =>
+      card.id ? `id:${card.id.toLowerCase()}` : card.name.toLowerCase();
+    for (const card of cachedMap.values()) deduped.set(cardOutputKey(card), card);
+    for (const card of fetchedCards) deduped.set(cardOutputKey(card), card);
 
     return c.json({
       cards: [...deduped.values()],
       cachedCount: cachedMap.size,
       fetchedCount: fetchedCards.length,
     });
+  });
+
+  app.get('/api/cards/printings', async (c) => {
+    const parsed = cardPrintingsQuerySchema.safeParse({
+      name: c.req.query('name'),
+    });
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid printings query', details: parsed.error.flatten() }, 400);
+    }
+    const { name } = parsed.data;
+    const cached = db.getCachedPrintings(name);
+    if (cached) {
+      return c.json({ name, printings: cached, cached: true });
+    }
+    const printings = await fetchScryfallCardPrintings(name, fetchImpl);
+    if (printings.length > 0) {
+      db.upsertCachedPrintings(name, printings);
+    }
+    return c.json({ name, printings, cached: false });
   });
 
   async function resolveCardImage(

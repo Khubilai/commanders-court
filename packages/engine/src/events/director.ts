@@ -16,7 +16,9 @@ import { getSpellWing } from './helpers.js';
 import { ARMORY_SIGNATURE_EVENTS } from './signatures/armory.js';
 import { LIBRARY_SIGNATURE_EVENTS } from './signatures/library.js';
 import { SANCTUM_SIGNATURE_EVENTS } from './signatures/sanctum.js';
+import { STAPLE_SIGNATURE_EVENTS } from './signatures/staples.js';
 import { TREASURY_SIGNATURE_EVENTS } from './signatures/treasury.js';
+import { THEME_MOTIF_EVENTS } from './themes.js';
 import { WING_PACK_EVENTS } from './wings/index.js';
 
 export const DEFAULT_EVENT_REGISTRY: EventDefinition[] = [
@@ -24,6 +26,8 @@ export const DEFAULT_EVENT_REGISTRY: EventDefinition[] = [
   ...ARMORY_SIGNATURE_EVENTS,
   ...LIBRARY_SIGNATURE_EVENTS,
   ...SANCTUM_SIGNATURE_EVENTS,
+  ...STAPLE_SIGNATURE_EVENTS,
+  ...THEME_MOTIF_EVENTS,
   ...WING_PACK_EVENTS,
   ...CASTLE_CHAIN_EVENTS,
   ...COURT_AND_CRISIS_EVENTS,
@@ -59,7 +63,7 @@ function matchesFlags(state: GameState, def: EventDefinition): boolean {
 
 interface SpellMatchResult {
   matched: boolean;
-  /** Specificity tier: 4 = signature spellName, 3 = tag/maybe_castle match, 2 = wing match, 1 = category fallback */
+  /** Specificity tier: 5 = signature staple, 4 = theme motif, 3 = function tag/maybe_castle, 2 = wing, 1 = category fallback */
   tier: number;
 }
 
@@ -83,12 +87,16 @@ function matchesSpell(state: GameState, spell: SpellCard, def: EventDefinition):
   const categoryHit = !def.requiredCategories || def.requiredCategories.includes(spell.cat);
   const tags = spell.functionTags || [];
   const tagHit = !def.requiredTags || def.requiredTags.some((t) => tags.includes(t));
+  const themes = spell.themeTags || [];
+  const themeHit = !def.requiredThemeTags || def.requiredThemeTags.some((t) => themes.includes(t));
 
   let matched = false;
   if (def.spellNames && def.requiredCategories) {
     matched = spellNameHit || categoryHit;
   } else if (def.spellNames) {
     matched = spellNameHit;
+  } else if (def.requiredThemeTags) {
+    matched = categoryHit && tagHit && themeHit;
   } else if (def.requiredTags || def.requiredCategories || def.requiredWing) {
     matched = categoryHit && tagHit;
   }
@@ -101,6 +109,8 @@ function matchesSpell(state: GameState, spell: SpellCard, def: EventDefinition):
 
   let tier = 1;
   if (spellNameHit || (!!def.spellNames && matched)) {
+    tier = 5;
+  } else if (def.requiredThemeTags && def.requiredThemeTags.length > 0) {
     tier = 4;
   } else if (def.requiredWing === 'maybe_castle' || (def.requiredTags && def.requiredTags.length > 0)) {
     tier = 3;

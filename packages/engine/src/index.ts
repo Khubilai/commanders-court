@@ -5,6 +5,7 @@ export * from './data/cards.js';
 export * from './data/presets.js';
 export * from './mutations.js';
 export * from './creatureProfile.js';
+export * from './themes.js';
 export * from './classifier.js';
 export * from './opinion.js';
 export * from './graveyard.js';

@@ -1,5 +1,11 @@
 import { classifyCard } from './classifier.js';
-import type { ClassifiedCard, EnrichOptions, EnrichResult, ScryfallCardData } from './types.js';
+import type {
+  CardLookupDescriptor,
+  ClassifiedCard,
+  EnrichOptions,
+  EnrichResult,
+  ScryfallCardData,
+} from './types.js';
 
 export const BASIC_LANDS = new Set([
   'plains', 'island', 'swamp', 'mountain', 'forest', 'wastes',
@@ -25,12 +31,49 @@ export function splitCSVLine(line: string): string[] {
   return res;
 }
 
+function cleanSetCode(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^[([ ]+|[)\]]+$/g, '').toLowerCase();
+  return /^[a-z0-9]{2,6}$/.test(cleaned) ? cleaned : null;
+}
+
+function cleanCollectorNumber(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^#/, '');
+  return cleaned && /^[A-Za-z0-9★†-]+$/.test(cleaned) ? cleaned : null;
+}
+
+function cleanScryfallId(raw?: string | null): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase();
+  return /^[0-9a-f-]{32,40}$/.test(cleaned) ? cleaned : null;
+}
+
 export function parseDeckCSV(lines: string[]): ClassifiedCard[] {
   const headers = splitCSVLine(lines[0]).map((h) => h.toLowerCase().trim());
   const nameIdx = headers.findIndex((h) => h === 'name' || h === 'card name' || h === 'card');
   const typeIdx = headers.findIndex((h) => h.includes('type'));
   const secIdx = headers.findIndex(
     (h) => h.includes('section') || h.includes('category') || h.includes('board'),
+  );
+  const setIdx = headers.findIndex(
+    (h) =>
+      h === 'set' ||
+      h === 'edition' ||
+      h === 'set code' ||
+      h === 'edition code' ||
+      h === 'set_code',
+  );
+  const collectorIdx = headers.findIndex(
+    (h) =>
+      h === 'collector number' ||
+      h === 'collector_number' ||
+      h === 'card number' ||
+      h === 'number' ||
+      h === 'cn',
+  );
+  const scryfallIdIdx = headers.findIndex(
+    (h) => h === 'scryfall id' || h === 'scryfall_id' || h === 'scryfallid',
   );
   if (nameIdx === -1) return [];
 
@@ -49,6 +92,13 @@ export function parseDeckCSV(lines: string[]): ClassifiedCard[] {
 
     const typeHint = typeIdx !== -1 ? cols[typeIdx] || '' : sec;
     const c = classifyCard(name, typeHint || sec);
+    const set = setIdx !== -1 ? cleanSetCode(cols[setIdx]) : null;
+    const collectorNumber = collectorIdx !== -1 ? cleanCollectorNumber(cols[collectorIdx]) : null;
+    const scryfallId = scryfallIdIdx !== -1 ? cleanScryfallId(cols[scryfallIdIdx]) : null;
+    if (set) c.set = set;
+    if (collectorNumber) c.collectorNumber = collectorNumber;
+    if (scryfallId) c.scryfallId = scryfallId;
+
     if (/commander/i.test(sec)) {
       c.cat = 'creature';
       c.cmdr = true;
@@ -102,11 +152,23 @@ export function parseDeckText(rawText: string): ClassifiedCard[] {
       line = line.replace(/^commander:\s*/i, '');
     }
 
-    line = line
+    // Strip foil/tag markers first, then extract optional (SET) and collector number before stripping
+    const withoutTags = line
       .replace(/\s*\*[^*]+\*/g, '')
       .replace(/\s*\[[^\]]+\]/g, '')
-      .replace(/\s*\([A-Za-z0-9]{2,6}\)\s*[A-Za-z0-9★-]*.*$/, '')
       .replace(/\s+#.*$/, '')
+      .trim();
+
+    let parsedSet: string | null = null;
+    let parsedCollector: string | null = null;
+    const printMatch = withoutTags.match(/\s*\(([A-Za-z0-9]{2,6})\)(?:\s+([A-Za-z0-9★†-]+))?.*$/);
+    if (printMatch) {
+      parsedSet = cleanSetCode(printMatch[1]);
+      parsedCollector = cleanCollectorNumber(printMatch[2]);
+    }
+
+    line = withoutTags
+      .replace(/\s*\([A-Za-z0-9]{2,6}\)\s*[A-Za-z0-9★†-]*.*$/, '')
       .trim();
 
     if (line.includes(' // ')) line = line.split(' // ')[0].trim();
@@ -118,6 +180,8 @@ export function parseDeckText(rawText: string): ClassifiedCard[] {
     seen.add(lower);
 
     const classified = classifyCard(line, currentSection);
+    if (parsedSet) classified.set = parsedSet;
+    if (parsedCollector) classified.collectorNumber = parsedCollector;
     if (isCmdrTag) {
       classified.cat = 'creature';
       classified.cmdr = true;
@@ -129,12 +193,50 @@ export function parseDeckText(rawText: string): ClassifiedCard[] {
   return cards;
 }
 
-function applyScryfallMap(
+function indexScryfallCards(list: ScryfallCardData[]): {
+  byId: Map<string, ScryfallCardData>;
+  byPrinting: Map<string, ScryfallCardData>;
+  byNameSet: Map<string, ScryfallCardData>;
+  byName: Map<string, ScryfallCardData>;
+} {
+  const byId = new Map<string, ScryfallCardData>();
+  const byPrinting = new Map<string, ScryfallCardData>();
+  const byNameSet = new Map<string, ScryfallCardData>();
+  const byName = new Map<string, ScryfallCardData>();
+
+  for (const sc of list) {
+    if (!sc?.name) continue;
+    const lowerName = sc.name.toLowerCase();
+    const frontName = sc.name.includes(' // ') ? sc.name.split(' // ')[0].toLowerCase() : null;
+    const set = sc.set?.toLowerCase() ?? null;
+    const cn = sc.collector_number?.toLowerCase() ?? null;
+
+    if (sc.id) byId.set(sc.id.toLowerCase(), sc);
+    if (set && cn) byPrinting.set(`${set}:${cn}`, sc);
+    if (set) {
+      byNameSet.set(`${lowerName}|${set}`, sc);
+      if (frontName) byNameSet.set(`${frontName}|${set}`, sc);
+    }
+    if (!byName.has(lowerName)) byName.set(lowerName, sc);
+    if (frontName && !byName.has(frontName)) byName.set(frontName, sc);
+  }
+  return { byId, byPrinting, byNameSet, byName };
+}
+
+function applyScryfallIndex(
   cards: ClassifiedCard[],
-  enrichedMap: Map<string, ScryfallCardData>,
+  idx: ReturnType<typeof indexScryfallCards>,
 ): ClassifiedCard[] {
   return cards.map((c) => {
-    const sc = enrichedMap.get(c.name.toLowerCase());
+    const lower = c.name.toLowerCase();
+    const set = c.set?.toLowerCase() ?? null;
+    const cn = c.collectorNumber?.toLowerCase() ?? null;
+    const sc =
+      (c.scryfallId ? idx.byId.get(c.scryfallId.toLowerCase()) : undefined) ??
+      (set && cn ? idx.byPrinting.get(`${set}:${cn}`) : undefined) ??
+      (set ? idx.byNameSet.get(`${lower}|${set}`) : undefined) ??
+      idx.byName.get(lower);
+
     if (!sc) return c;
     const updated = classifyCard(c.name, null, sc);
     if (c.explicitCmdr) {
@@ -146,16 +248,13 @@ function applyScryfallMap(
   });
 }
 
-function indexScryfallCards(list: ScryfallCardData[]): Map<string, ScryfallCardData> {
-  const map = new Map<string, ScryfallCardData>();
-  for (const sc of list) {
-    if (!sc?.name) continue;
-    map.set(sc.name.toLowerCase(), sc);
-    if (sc.name.includes(' // ')) {
-      map.set(sc.name.split(' // ')[0].toLowerCase(), sc);
-    }
+function toScryfallIdentifier(c: CardLookupDescriptor): Record<string, string> {
+  if (c.scryfallId) return { id: c.scryfallId };
+  if (c.set && c.collectorNumber) {
+    return { set: c.set.toLowerCase(), collector_number: c.collectorNumber };
   }
-  return map;
+  if (c.set) return { name: c.name, set: c.set.toLowerCase() };
+  return { name: c.name };
 }
 
 export async function tryEnrichWithScryfall(
@@ -168,6 +267,12 @@ export async function tryEnrichWithScryfall(
   }
 
   const timeoutMs = options.timeoutMs ?? 4000;
+  const descriptors: CardLookupDescriptor[] = cards.map((c) => ({
+    name: c.name,
+    set: c.set ?? null,
+    collectorNumber: c.collectorNumber ?? null,
+    scryfallId: c.scryfallId ?? null,
+  }));
 
   // 1. Prefer server-cached API endpoint when provided (faster + shared SQLite cache!)
   if (options.apiEndpoint) {
@@ -177,18 +282,22 @@ export async function tryEnrichWithScryfall(
       const resp = await fetchFn(options.apiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ names: cards.map((c) => c.name) }),
+        body: JSON.stringify({
+          names: cards.map((c) => c.name),
+          cards: descriptors,
+        }),
         signal: controller.signal,
       });
       clearTimeout(timer);
       if (resp.ok) {
         const json = (await resp.json()) as { cards?: ScryfallCardData[] };
-        const map = indexScryfallCards(json.cards ?? []);
-        if (map.size > 0) {
+        const idx = indexScryfallCards(json.cards ?? []);
+        const enrichedCount = idx.byName.size;
+        if (enrichedCount > 0) {
           return {
-            enrichedCount: map.size,
+            enrichedCount,
             source: 'api',
-            cards: applyScryfallMap(cards, map),
+            cards: applyScryfallIndex(cards, idx),
           };
         }
       }
@@ -198,30 +307,57 @@ export async function tryEnrichWithScryfall(
     }
   }
 
-  // 2. Fallback to direct Scryfall /cards/collection batched lookup
+  // 2. Fallback to direct Scryfall /cards/collection batched lookup (printing-aware with name fallback!)
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const batches: ClassifiedCard[][] = [];
-    for (let i = 0; i < cards.length; i += 70) batches.push(cards.slice(i, i + 70));
+    const batches: CardLookupDescriptor[][] = [];
+    for (let i = 0; i < descriptors.length; i += 70) {
+      batches.push(descriptors.slice(i, i + 70));
+    }
     const allFound: ScryfallCardData[] = [];
     for (const batch of batches) {
       const resp = await fetchFn('https://api.scryfall.com/cards/collection', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifiers: batch.map((c) => ({ name: c.name })) }),
+        body: JSON.stringify({ identifiers: batch.map(toScryfallIdentifier) }),
         signal: controller.signal,
       });
       if (!resp.ok) throw new Error(`Scryfall status ${resp.status}`);
       const json = (await resp.json()) as { data?: ScryfallCardData[] };
       if (json.data) allFound.push(...json.data);
     }
+
+    // Graceful fallback: any card whose exact set/collectorNumber wasn't found gets retried by { name }
+    const initialIdx = indexScryfallCards(allFound);
+    const missingByName = descriptors.filter(
+      (d) =>
+        (d.set || d.collectorNumber || d.scryfallId) &&
+        !initialIdx.byName.has(d.name.toLowerCase()),
+    );
+    if (missingByName.length > 0) {
+      for (let i = 0; i < missingByName.length; i += 70) {
+        const slice = missingByName.slice(i, i + 70);
+        const resp = await fetchFn('https://api.scryfall.com/cards/collection', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifiers: slice.map((d) => ({ name: d.name })) }),
+          signal: controller.signal,
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as { data?: ScryfallCardData[] };
+          if (json.data) allFound.push(...json.data);
+        }
+      }
+    }
+
     clearTimeout(timer);
-    const map = indexScryfallCards(allFound);
+    const idx = indexScryfallCards(allFound);
+    const enrichedCount = idx.byName.size;
     return {
-      enrichedCount: map.size,
-      source: map.size > 0 ? 'scryfall' : 'fallback',
-      cards: applyScryfallMap(cards, map),
+      enrichedCount,
+      source: enrichedCount > 0 ? 'scryfall' : 'fallback',
+      cards: applyScryfallIndex(cards, idx),
     };
   } catch {
     clearTimeout(timer);

@@ -46,7 +46,9 @@ export { ARCHETYPE_EVENTS } from './archetypes.js';
 export { ARMORY_SIGNATURE_EVENTS } from './signatures/armory.js';
 export { LIBRARY_SIGNATURE_EVENTS } from './signatures/library.js';
 export { SANCTUM_SIGNATURE_EVENTS } from './signatures/sanctum.js';
+export { STAPLE_SIGNATURE_EVENTS } from './signatures/staples.js';
 export { TREASURY_SIGNATURE_EVENTS } from './signatures/treasury.js';
+export { THEME_MOTIF_EVENTS } from './themes.js';
 export {
   ARMORY_WING_EVENTS,
   GROUNDS_WING_EVENTS,

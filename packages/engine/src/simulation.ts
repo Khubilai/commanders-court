@@ -10,6 +10,7 @@ import {
 import { checkZeroToughnessDeaths } from './graveyard.js';
 import { addMemory, addTempTrait, logChronicle } from './mutations.js';
 import { computeOpinion, computePairOpinion, getEffectiveStats } from './opinion.js';
+import { deriveCardThemeTags } from './themes.js';
 import { clamp, fmtSigned, hashStr } from './utils.js';
 import type {
   ActionResult,
@@ -54,6 +55,7 @@ export function createEntityFromCard(card: ClassifiedCard, idx: number): Entity 
     manaCost: card.manaCost || null,
     cmc: profile.cmc,
     oracleText: card.oracleText ?? null,
+    flavorText: card.flavorText ?? null,
     keywords: profile.keywords,
     abilityTags: profile.abilityTags,
     statArchetype: profile.statArchetype,
@@ -66,6 +68,11 @@ export function createEntityFromCard(card: ClassifiedCard, idx: number): Entity 
     role: null,
     sideboarded: false,
     interactedThisTurn: false,
+    set: card.set ?? null,
+    setName: card.setName ?? null,
+    collectorNumber: card.collectorNumber ?? null,
+    scryfallId: card.scryfallId ?? null,
+    artist: card.artist ?? null,
   };
 }
 
@@ -132,11 +139,31 @@ export function createInitialState(
       artUrl: s.artUrl,
       imageUrl: s.imageUrl ?? null,
       manaCost: s.manaCost ?? null,
+      cmc: s.cmc ?? null,
+      oracleText: s.oracleText ?? null,
+      flavorText: s.flavorText ?? null,
+      keywords: s.keywords ? [...s.keywords] : undefined,
       timesCast: 0,
       wing: s.wing ?? resolveCastleWing(s.cat, s.types, { name: s.name }),
       functionTags: s.functionTags
         ? [...s.functionTags]
-        : deriveCardFunctionTags(s.name, s.cat, s.types),
+        : deriveCardFunctionTags(s.name, s.cat, s.types, s.oracleText || ''),
+      themeTags: s.themeTags
+        ? [...s.themeTags]
+        : deriveCardThemeTags({
+            name: s.name,
+            cat: s.cat,
+            types: s.types,
+            oracleText: s.oracleText ?? null,
+            flavorText: s.flavorText ?? null,
+            keywords: s.keywords,
+            colors: s.colors,
+          }),
+      set: s.set ?? null,
+      setName: s.setName ?? null,
+      collectorNumber: s.collectorNumber ?? null,
+      scryfallId: s.scryfallId ?? null,
+      artist: s.artist ?? null,
     })),
     currentEvent: null,
     eventResolved: false,

@@ -91,7 +91,6 @@ export const LIBRARY_SIGNATURE_EVENTS: EventDefinition[] = [
       'blasphemous act',
       'wrath of god',
       'damnation',
-      'farewell',
       'toxic deluge',
       'cyclonic rift',
     ],

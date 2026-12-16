@@ -1,6 +1,7 @@
 import { computeCreatureProfile, parseCmcFromManaCost } from './creatureProfile.js';
 import { CARD_DB } from './data/cards.js';
 import { PERM_TRAIT_POOL, TRAITS } from './data/traits.js';
+import { deriveCardThemeTags } from './themes.js';
 import { capitalize, hashStr, seededPick } from './utils.js';
 import type {
   CardCategory,
@@ -459,6 +460,7 @@ export function classifyCard(
     const parsedPower = parsePTValue(rawPower);
     const parsedToughness = parsePTValue(rawToughness);
     const oracleText = scryfallData.oracle_text || scryfallData.card_faces?.[0]?.oracle_text || '';
+    const flavorText = scryfallData.flavor_text || scryfallData.card_faces?.[0]?.flavor_text || null;
     const base = CARD_DB[key];
     const rawKeywords = [
       ...(Array.isArray(scryfallData.keywords) ? scryfallData.keywords : []),
@@ -507,6 +509,15 @@ export function classifyCard(
       sectionHint,
     });
     const functionTags = deriveCardFunctionTags(resolvedName, cat, resolvedTypes, oracleText);
+    const themeTags = deriveCardThemeTags({
+      name: resolvedName,
+      cat,
+      types: resolvedTypes,
+      oracleText,
+      flavorText,
+      keywords: rawKeywords,
+      colors,
+    });
 
     return {
       name: resolvedName,
@@ -519,7 +530,12 @@ export function classifyCard(
       manaCost,
       cmc: creatureProfile ? creatureProfile.cmc : cmc,
       oracleText: oracleText || null,
-      keywords: creatureProfile ? creatureProfile.keywords : undefined,
+      flavorText,
+      keywords: creatureProfile
+        ? creatureProfile.keywords
+        : rawKeywords.length > 0
+          ? [...new Set(rawKeywords)]
+          : undefined,
       stats: resolvedStats,
       printedPower: resolvedPrintedPower,
       printedToughness: resolvedPrintedToughness,
@@ -528,6 +544,12 @@ export function classifyCard(
       statArchetype: creatureProfile ? creatureProfile.statArchetype : null,
       wing,
       functionTags,
+      themeTags,
+      set: scryfallData.set ? scryfallData.set.toLowerCase() : null,
+      setName: scryfallData.set_name ?? null,
+      collectorNumber: scryfallData.collector_number ?? null,
+      scryfallId: scryfallData.id ?? null,
+      artist: scryfallData.artist ?? null,
     };
   }
 
@@ -544,6 +566,14 @@ export function classifyCard(
       });
     const functionTags =
       entry.functionTags ?? deriveCardFunctionTags(cleanName, entry.cat, entry.types, entry.oracleText || '');
+    const themeTags = deriveCardThemeTags({
+      name: cleanName,
+      cat: entry.cat,
+      types: entry.types,
+      oracleText: entry.oracleText ?? null,
+      keywords: entry.keywords,
+      colors: entry.colors,
+    });
     const entryStats = entry.cat === 'creature' && entry.stats ? { ...entry.stats } : null;
     const creatureProfile =
       entry.cat === 'creature'
@@ -571,7 +601,12 @@ export function classifyCard(
       manaCost: entry.manaCost || null,
       cmc: creatureProfile ? creatureProfile.cmc : (entry.cmc ?? parseCmcFromManaCost(entry.manaCost)),
       oracleText: entry.oracleText ?? null,
-      keywords: creatureProfile ? creatureProfile.keywords : undefined,
+      flavorText: null,
+      keywords: creatureProfile
+        ? creatureProfile.keywords
+        : entry.keywords
+          ? [...entry.keywords]
+          : undefined,
       stats: entryStats,
       printedPower: entry.cat === 'creature' ? (entry.printedPower ?? null) : null,
       printedToughness: entry.cat === 'creature' ? (entry.printedToughness ?? null) : null,
@@ -580,6 +615,7 @@ export function classifyCard(
       statArchetype: creatureProfile ? creatureProfile.statArchetype : null,
       wing,
       functionTags,
+      themeTags,
     };
   }
 
@@ -654,6 +690,12 @@ export function classifyCard(
     sectionHint,
   });
   const functionTags = deriveCardFunctionTags(cleanName, cat, types);
+  const themeTags = deriveCardThemeTags({
+    name: cleanName,
+    cat,
+    types,
+    colors,
+  });
 
   return {
     name: cleanName,
@@ -666,6 +708,7 @@ export function classifyCard(
     manaCost: null,
     cmc: creatureProfile ? creatureProfile.cmc : null,
     oracleText: null,
+    flavorText: null,
     keywords: creatureProfile ? creatureProfile.keywords : undefined,
     stats: cat === 'creature' ? generated.stats : null,
     traits: cat === 'creature' ? generated.traits : null,
@@ -673,5 +716,6 @@ export function classifyCard(
     statArchetype: creatureProfile ? creatureProfile.statArchetype : null,
     wing,
     functionTags,
+    themeTags,
   };
 }

@@ -88,10 +88,10 @@ describe('Castle Wing × MTG Function Event Pack (#21)', () => {
       ['wing_treasury_vault_audit', 'wing_treasury_counterfeit_rock', 'wing_treasury_greed_feud'],
     ).toContain(signetEv.id);
 
-    const relic = makeSpellFromName('Panharmonicon', null, {
-      name: 'Panharmonicon',
+    const relic = makeSpellFromName('Strionic Resonator', null, {
+      name: 'Strionic Resonator',
       type_line: 'Artifact',
-      oracle_text: 'If an artifact or creature entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.',
+      oracle_text: '{2}, {T}: Copy target triggered ability you control.',
       color_identity: [],
     });
     const relicEv = buildSpellEvent(state, relic, DEFAULT_EVENT_REGISTRY, () => 0);
@@ -143,11 +143,11 @@ describe('Castle Wing × MTG Function Event Pack (#21)', () => {
       'wing_sanctum_saga_tapestry',
     );
 
-    const stax = makeSpellFromName('Propaganda', null, {
-      name: 'Propaganda',
+    const stax = makeSpellFromName('Blind Obedience', null, {
+      name: 'Blind Obedience',
       type_line: 'Enchantment',
-      oracle_text: "Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you.",
-      color_identity: ['U'],
+      oracle_text: 'Artifacts and creatures your opponents control enter tapped.',
+      color_identity: ['W'],
     });
     expect(buildSpellEvent(state, stax, DEFAULT_EVENT_REGISTRY, () => 0).id).toBe(
       'wing_sanctum_tax_protest',

@@ -247,5 +247,113 @@ describe('@commanders-court/api endpoints', () => {
     const missingRes = await app.request(`/api/decks/${deck.id}`);
     expect(missingRes.status).toBe(404);
   });
+
+  it('fetches and caches card printings via /api/cards/printings and supports printing-aware /api/cards/collection', async () => {
+    db = new CourtDatabase(':memory:');
+    const mockFetch = vi.fn().mockImplementation(async (url: string) => {
+      if (String(url).includes('/cards/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                id: 'sol-cmm-976',
+                name: 'Sol Ring',
+                set: 'cmm',
+                set_name: 'Commander Masters',
+                collector_number: '976',
+                released_at: '2023-08-04',
+                artist: 'Mike Bierek',
+                image_uris: {
+                  art_crop: 'https://img/sol-cmm-art.jpg',
+                  normal: 'https://img/sol-cmm-full.jpg',
+                },
+              },
+              {
+                id: 'sol-lea-270',
+                name: 'Sol Ring',
+                set: 'lea',
+                set_name: 'Limited Edition Alpha',
+                collector_number: '270',
+                released_at: '1993-08-05',
+                artist: 'Mark Tedin',
+                image_uris: {
+                  art_crop: 'https://img/sol-lea-art.jpg',
+                  normal: 'https://img/sol-lea-full.jpg',
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          data: [
+            {
+              id: 'sol-cmm-976',
+              name: 'Sol Ring',
+              set: 'cmm',
+              set_name: 'Commander Masters',
+              collector_number: '976',
+              type_line: 'Artifact',
+              mana_cost: '{1}',
+              color_identity: [],
+              image_uris: {
+                art_crop: 'https://img/sol-cmm-art.jpg',
+                normal: 'https://img/sol-cmm-full.jpg',
+              },
+            },
+          ],
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    const app = createApp({ db, fetchImpl: mockFetch });
+
+    // 1. First printings lookup fetches from Scryfall and caches in SQLite
+    const p1 = await app.request('/api/cards/printings?name=Sol%20Ring');
+    expect(p1.status).toBe(200);
+    const p1Json = await p1.json();
+    expect(p1Json.cached).toBe(false);
+    expect(p1Json.printings).toHaveLength(2);
+    expect(p1Json.printings[0].set).toBe('cmm');
+    expect(p1Json.printings[0].collectorNumber).toBe('976');
+
+    // 2. Second lookup hits SQLite printings cache
+    const p2 = await app.request('/api/cards/printings?name=Sol%20Ring');
+    expect(p2.status).toBe(200);
+    const p2Json = await p2.json();
+    expect(p2Json.cached).toBe(true);
+    expect(p2Json.printings).toHaveLength(2);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    // 3. Printing-aware collection lookup caches by set+collectorNumber
+    const col1 = await app.request('/api/cards/collection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cards: [{ name: 'Sol Ring', set: 'cmm', collectorNumber: '976' }],
+      }),
+    });
+    expect(col1.status).toBe(200);
+    const col1Json = await col1.json();
+    expect(col1Json.cards[0].set).toBe('cmm');
+    expect(col1Json.cards[0].collector_number).toBe('976');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    // 4. Repeat lookup hits printing cache without calling Scryfall again
+    const col2 = await app.request('/api/cards/collection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cards: [{ name: 'Sol Ring', set: 'cmm', collectorNumber: '976' }],
+      }),
+    });
+    expect(col2.status).toBe(200);
+    const col2Json = await col2.json();
+    expect(col2Json.cachedCount).toBe(1);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
 });
 
