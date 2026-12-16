@@ -199,6 +199,37 @@ export interface CardDbEntry {
   functionTags?: CardFunctionTag[];
 }
 
+export type CardThemeTag =
+  | 'feast'
+  | 'blood_ritual'
+  | 'heist_bribe'
+  | 'duel_trial'
+  | 'storm_cataclysm'
+  | 'necromancy'
+  | 'alchemy_brew'
+  | 'diplomacy_vow'
+  | 'arcane_time'
+  | 'wild_hunt';
+
+export interface CardPrinting {
+  scryfallId: string;
+  name: string;
+  set: string;
+  setName: string;
+  collectorNumber: string;
+  releasedAt: string | null;
+  artist: string | null;
+  artUrl: string | null;
+  imageUrl: string | null;
+}
+
+export interface CardLookupDescriptor {
+  name: string;
+  set?: string | null;
+  collectorNumber?: string | null;
+  scryfallId?: string | null;
+}
+
 export interface ClassifiedCard {
   name: string;
   cat: CardCategory;
@@ -212,6 +243,7 @@ export interface ClassifiedCard {
   manaCost?: string | null;
   cmc?: number | null;
   oracleText?: string | null;
+  flavorText?: string | null;
   keywords?: string[];
   stats: Stats | null;
   printedPower?: string | null;
@@ -221,6 +253,12 @@ export interface ClassifiedCard {
   statArchetype?: CreatureStatArchetype | null;
   wing?: CastleWing;
   functionTags?: CardFunctionTag[];
+  themeTags?: CardThemeTag[];
+  set?: string | null;
+  setName?: string | null;
+  collectorNumber?: string | null;
+  scryfallId?: string | null;
+  artist?: string | null;
 }
 
 export interface ScryfallImageUris {
@@ -235,13 +273,20 @@ export interface ScryfallCardFace {
   mana_cost?: string;
   type_line?: string;
   oracle_text?: string;
+  flavor_text?: string;
   power?: string;
   toughness?: string;
   image_uris?: ScryfallImageUris;
 }
 
 export interface ScryfallCardData {
+  id?: string;
   name: string;
+  set?: string;
+  set_name?: string;
+  collector_number?: string;
+  released_at?: string;
+  artist?: string;
   type_line?: string;
   mana_cost?: string;
   cmc?: number;
@@ -251,6 +296,7 @@ export interface ScryfallCardData {
   power?: string;
   toughness?: string;
   oracle_text?: string;
+  flavor_text?: string;
   image_uris?: ScryfallImageUris;
   card_faces?: ScryfallCardFace[];
 }
@@ -265,6 +311,7 @@ export interface Entity {
   manaCost: string | null;
   cmc?: number | null;
   oracleText?: string | null;
+  flavorText?: string | null;
   keywords?: string[];
   abilityTags?: CreatureAbilityTag[];
   statArchetype?: CreatureStatArchetype | null;
@@ -277,6 +324,11 @@ export interface Entity {
   role: CourtRole;
   sideboarded: boolean;
   interactedThisTurn: boolean;
+  set?: string | null;
+  setName?: string | null;
+  collectorNumber?: string | null;
+  scryfallId?: string | null;
+  artist?: string | null;
 }
 
 export interface SpellCard {
@@ -288,9 +340,19 @@ export interface SpellCard {
   artUrl: string | null;
   imageUrl?: string | null;
   manaCost?: string | null;
+  cmc?: number | null;
+  oracleText?: string | null;
+  flavorText?: string | null;
+  keywords?: string[];
   timesCast: number;
   wing?: CastleWing;
   functionTags?: CardFunctionTag[];
+  themeTags?: CardThemeTag[];
+  set?: string | null;
+  setName?: string | null;
+  collectorNumber?: string | null;
+  scryfallId?: string | null;
+  artist?: string | null;
 }
 
 export interface EventFeaturedCard {
@@ -301,6 +363,9 @@ export interface EventFeaturedCard {
   artUrl: string | null;
   imageUrl?: string | null;
   manaCost?: string | null;
+  set?: string | null;
+  collectorNumber?: string | null;
+  scryfallId?: string | null;
 }
 
 export interface Plot {
@@ -368,6 +433,7 @@ export interface EventDefinition {
   spellNames?: string[];
   requiredCategories?: CardCategory[];
   requiredTags?: CardFunctionTag[];
+  requiredThemeTags?: CardThemeTag[];
   requiredFlags?: string[];
   requiredWing?: CastleWing;
   isFollowUpOnly?: boolean;

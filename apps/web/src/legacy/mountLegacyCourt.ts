@@ -44,6 +44,7 @@ import {
   togglePermanentTrait,
   toggleSideboard as engineToggleSideboard,
   tryEnrichWithScryfall,
+  type CardPrinting,
   type ChronicleTone,
   type ClassifiedCard,
   type CourtRole,
@@ -96,6 +97,11 @@ interface CardLike {
   printedToughness?: string | null;
   permTraits?: string[];
   traits?: string[] | null;
+  set?: string | null;
+  setName?: string | null;
+  collectorNumber?: string | null;
+  scryfallId?: string | null;
+  artist?: string | null;
 }
 
 const ART_PALETTE: Record<string, [string, string, string]> = {
@@ -348,6 +354,12 @@ export function mountLegacyCourt(): () => void {
 
   function getCardArtSources(card: CardLike): { src: string; fallback: string | null } | null {
     if (!card?.name) return null;
+    if (card.artUrl && (card.scryfallId || card.set || card.collectorNumber)) {
+      return {
+        src: card.artUrl,
+        fallback: getDirectScryfallImageUrl(card.name, 'art_crop', null),
+      };
+    }
     const inlined = inlinedImages.get(`art_crop:${card.name.toLowerCase()}`);
     if (inlined) {
       return { src: inlined, fallback: null };
@@ -748,7 +760,8 @@ export function mountLegacyCourt(): () => void {
     if (bannerEl) {
       bannerEl.dataset.cardPreview = cmdr.name;
       bannerEl.style.cursor = 'help';
-      bannerEl.innerHTML = renderCardArtInner(cmdr, 'banner');
+      const setLabel = cmdr.set ? ` (${cmdr.set.toUpperCase()})` : '';
+      bannerEl.innerHTML = `${renderCardArtInner(cmdr, 'banner')}<button type="button" data-open-printing="commander" data-printing-id="${esc(cmdr.id)}" data-printing-name="${esc(cmdr.name)}" class="absolute top-2 right-2 z-20 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] shadow-sm cursor-pointer transition" title="Choose card printing / artwork">🎨 Art${esc(setLabel)}</button>`;
     }
     const avatarEl = byId('cmdr-avatar');
     if (avatarEl) {
@@ -1181,12 +1194,15 @@ export function mountLegacyCourt(): () => void {
                 <span class="text-xs font-semibold truncate">${esc(s.name)}</span>
                 <span class="flex items-center gap-0.5 shrink-0">${renderPips(s.colors, s.manaCost ?? null)}</span>
               </div>
-              <div class="text-xs text-[var(--muted-foreground)]">${esc(capitalize(s.cat || 'Spell'))} · Triggered ${s.timesCast}×</div>
+              <div class="text-xs text-[var(--muted-foreground)]">${esc(capitalize(s.cat || 'Spell'))}${s.set ? ` · ${esc(s.set.toUpperCase())}${s.collectorNumber ? ` #${esc(s.collectorNumber)}` : ''}` : ''} · Triggered ${s.timesCast}×</div>
             </div>
           </div>
-          <button type="button" data-cast-spell="${s.id}" class="text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer shrink-0">
-            Cast Event
-          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-open-printing="spell" data-printing-id="${esc(s.id)}" data-printing-name="${esc(s.name)}" class="text-xs px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer" title="Choose card printing / artwork">🎨</button>
+            <button type="button" data-cast-spell="${s.id}" class="text-xs px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer">
+              Cast Event
+            </button>
+          </div>
         </div>
       `,
         )
@@ -1341,7 +1357,8 @@ export function mountLegacyCourt(): () => void {
     if (artBanner) {
       artBanner.dataset.cardPreview = m.name;
       artBanner.style.cursor = 'help';
-      artBanner.innerHTML = renderCardArtInner(m, 'banner');
+      const setLabel = m.set ? ` (${m.set.toUpperCase()})` : '';
+      artBanner.innerHTML = `${renderCardArtInner(m, 'banner')}<button type="button" data-open-printing="minion" data-printing-id="${esc(m.id)}" data-printing-name="${esc(m.name)}" class="absolute top-2.5 left-3 z-20 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[var(--card)]/90 border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)] shadow-sm cursor-pointer transition" title="Choose card printing / artwork">🎨 Art${esc(setLabel)}</button>`;
     }
     const titleEl = byId('minion-modal-title');
     if (titleEl) {
@@ -1648,19 +1665,36 @@ export function mountLegacyCourt(): () => void {
     tooltipEl?.classList.add('hidden');
   }
 
-  function showCardPreview(cardName: string, x: number, y: number): void {
+  function showCardPreview(
+    cardName: string,
+    x: number,
+    y: number,
+    overrideImgUrl?: string,
+  ): void {
     if (!cardName || !cardPreviewEl) return;
     hideTooltip();
-    if (activePreviewCardName !== cardName) {
-      activePreviewCardName = cardName;
+    const previewKey = overrideImgUrl ? `${cardName}::${overrideImgUrl}` : cardName;
+    if (activePreviewCardName !== previewKey) {
+      activePreviewCardName = previewKey;
       const meta = findCardMetaByName(cardName);
-      const inlined = inlinedImages.get(`normal:${cardName.toLowerCase()}`);
-      if (inlined) {
+      const explicitPrintingImg =
+        overrideImgUrl ||
+        (meta?.imageUrl && (meta.scryfallId || meta.set || meta.collectorNumber)
+          ? meta.imageUrl
+          : null);
+      const inlined = !explicitPrintingImg
+        ? inlinedImages.get(`normal:${cardName.toLowerCase()}`)
+        : null;
+      if (explicitPrintingImg) {
+        const alreadyLoaded = loadedCardUrls.has(explicitPrintingImg);
+        cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}<img src="${esc(explicitPrintingImg)}" alt="${esc(cardName)}" decoding="async" referrerpolicy="no-referrer" class="card-preview-img${alreadyLoaded ? ' loaded' : ''}" />`;
+        hydrateLoadedImages(cardPreviewEl);
+      } else if (inlined) {
         cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}<img src="${esc(inlined)}" alt="${esc(cardName)}" decoding="async" class="card-preview-img loaded" />`;
       } else if (apiAvailable !== false) {
         cardPreviewEl.innerHTML = renderFallbackCardFrame(meta);
         void detectApiAvailability().then((hasApi) => {
-          if (signal.aborted || activePreviewCardName !== cardName || !cardPreviewEl) return;
+          if (signal.aborted || activePreviewCardName !== previewKey || !cardPreviewEl) return;
           if (!hasApi) {
             const direct = getDirectScryfallImageUrl(cardName, 'normal', meta?.imageUrl);
             cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}<img src="${esc(direct)}" alt="${esc(cardName)}" decoding="async" referrerpolicy="no-referrer" class="card-preview-img" />`;
@@ -1668,7 +1702,7 @@ export function mountLegacyCourt(): () => void {
             return;
           }
           void fetchInlinedImages([cardName], 'normal').then(() => {
-            if (signal.aborted || activePreviewCardName !== cardName || !cardPreviewEl) return;
+            if (signal.aborted || activePreviewCardName !== previewKey || !cardPreviewEl) return;
             const loadedDataUrl = inlinedImages.get(`normal:${cardName.toLowerCase()}`);
             if (loadedDataUrl) {
               cardPreviewEl.innerHTML = `${renderFallbackCardFrame(meta)}<img src="${esc(loadedDataUrl)}" alt="${esc(cardName)}" decoding="async" class="card-preview-img loaded" />`;
@@ -2621,15 +2655,20 @@ export function mountLegacyCourt(): () => void {
             (isC || c.cat === 'creature') && c.stats
               ? `<span class="font-mono font-bold px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] shrink-0">${esc(c.printedPower ?? c.stats.power)}/${esc(c.printedToughness ?? c.stats.toughness)}</span>`
               : '';
+          const setPill = c.set
+            ? `<span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0">${esc(c.set.toUpperCase())}${c.collectorNumber ? ` #${esc(c.collectorNumber)}` : ''}</span>`
+            : '';
           return `<div class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg border border-[var(--card-border)] bg-[var(--content)] text-xs">
           <div class="flex items-center gap-2 min-w-0 cursor-help" data-card-preview="${esc(c.name)}">
             <div class="art-frame w-9 h-7 rounded border border-[var(--border)] shrink-0">${renderCardArtInner(c, 'avatar')}</div>
             <div class="flex items-center gap-0.5 shrink-0">${renderPips(c.colors, c.manaCost ?? null)}</div>
             <span class="font-semibold truncate">${esc(c.name)}</span>
             ${ptPill}
+            ${setPill}
             <span class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--muted-foreground)] shrink-0">${badgeText}</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" data-open-printing="review" data-printing-id="${idx}" data-printing-name="${esc(c.name)}" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer" title="Choose card printing / artwork">🎨 Art</button>
             ${
               !isC
                 ? `<button type="button" data-review-toggle="${idx}" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] cursor-pointer">
@@ -2843,11 +2882,266 @@ export function mountLegacyCourt(): () => void {
 
       const cardTarget = target?.closest<HTMLElement>('[data-card-preview]');
       if (cardTarget?.dataset.cardPreview) {
-        showCardPreview(cardTarget.dataset.cardPreview, e.clientX, e.clientY);
+        showCardPreview(
+          cardTarget.dataset.cardPreview,
+          e.clientX,
+          e.clientY,
+          cardTarget.dataset.cardPreviewImg || undefined,
+        );
       }
     },
     { signal },
   );
+
+  /* =========================================================================
+     CARD PRINTING / ARTWORK PICKER MODAL (#15)
+     ========================================================================= */
+  type PrintingPickerTarget = {
+    scope: 'commander' | 'minion' | 'spell' | 'review';
+    id: string;
+    cardName: string;
+  };
+  let activePrintingTarget: PrintingPickerTarget | null = null;
+  let activePrintingList: CardPrinting[] = [];
+  const printingsCache = new Map<string, CardPrinting[]>();
+
+  function ensurePrintingModal(): HTMLElement {
+    let modal = byId('printing-picker-modal');
+    if (modal) return modal;
+    modal = document.createElement('div');
+    modal.id = 'printing-picker-modal';
+    modal.className =
+      'hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4';
+    modal.innerHTML = `
+      <div class="w-full max-w-3xl max-h-[85vh] rounded-2xl border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] shadow-2xl flex flex-col overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-[var(--card-border)] flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <h3 id="printing-modal-title" class="text-sm font-bold truncate">Choose Card Printing</h3>
+            <p id="printing-modal-sub" class="text-xs text-[var(--muted-foreground)] truncate">Hover any printing to preview the full card; click to apply.</p>
+          </div>
+          <button type="button" data-close-printing-modal class="text-xs px-2.5 py-1 rounded-lg border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer shrink-0">✕ Close</button>
+        </div>
+        <div id="printing-modal-body" class="p-4 overflow-y-auto grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
+      </div>
+    `;
+    modal.addEventListener(
+      'click',
+      (evt) => {
+        if (evt.target === modal) closePrintingPicker();
+      },
+      { signal },
+    );
+    document.body.appendChild(modal);
+    signal.addEventListener('abort', () => modal?.remove(), { once: true });
+    return modal;
+  }
+
+  function closePrintingPicker(): void {
+    activePrintingTarget = null;
+    activePrintingList = [];
+    hideCardPreview();
+    byId('printing-picker-modal')?.classList.add('hidden');
+  }
+
+  async function fetchCardPrintingsForPicker(cardName: string): Promise<CardPrinting[]> {
+    const key = cardName.trim().toLowerCase();
+    const cached = printingsCache.get(key);
+    if (cached) return cached;
+
+    // 1. Prefer backend cached endpoint when API is available
+    const hasApi = await detectApiAvailability();
+    if (hasApi) {
+      try {
+        const resp = await fetch(`./api/cards/printings?name=${encodeURIComponent(cardName)}`, {
+          signal,
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as { printings?: CardPrinting[] };
+          if (Array.isArray(json.printings) && json.printings.length > 0) {
+            printingsCache.set(key, json.printings);
+            return json.printings;
+          }
+        }
+      } catch {
+        // Fall through to direct Scryfall lookup
+      }
+    }
+
+    // 2. Direct Scryfall unique=prints fallback (works on static hosts / GitHub Pages)
+    try {
+      const q = `!"${cardName.replace(/"/g, '')}"`;
+      const resp = await fetch(
+        `https://api.scryfall.com/cards/search?q=${encodeURIComponent(q)}&unique=prints&order=released&dir=desc`,
+        { signal },
+      );
+      if (!resp.ok) return [];
+      const json = (await resp.json()) as {
+        data?: Array<{
+          id?: string;
+          name?: string;
+          set?: string;
+          set_name?: string;
+          collector_number?: string;
+          released_at?: string;
+          artist?: string;
+          image_uris?: { art_crop?: string; normal?: string };
+          card_faces?: Array<{ image_uris?: { art_crop?: string; normal?: string } }>;
+        }>;
+      };
+      const out: CardPrinting[] = [];
+      for (const sc of json.data ?? []) {
+        const artUrl = sc.image_uris?.art_crop || sc.card_faces?.[0]?.image_uris?.art_crop || null;
+        const imageUrl = sc.image_uris?.normal || sc.card_faces?.[0]?.image_uris?.normal || null;
+        if (!artUrl && !imageUrl) continue;
+        out.push({
+          scryfallId: sc.id ?? `${sc.set ?? 'unk'}-${sc.collector_number ?? out.length}`,
+          name: sc.name || cardName,
+          set: (sc.set || '???').toLowerCase(),
+          setName: sc.set_name || (sc.set ? sc.set.toUpperCase() : 'Unknown Set'),
+          collectorNumber: sc.collector_number || '?',
+          releasedAt: sc.released_at ?? null,
+          artist: sc.artist ?? null,
+          artUrl,
+          imageUrl,
+        });
+        if (out.length >= 48) break;
+      }
+      if (out.length > 0) printingsCache.set(key, out);
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  function getCurrentTargetPrintingMeta(target: PrintingPickerTarget): {
+    scryfallId?: string | null;
+    set?: string | null;
+    collectorNumber?: string | null;
+  } {
+    if (target.scope === 'review') {
+      const c = pendingParsedCards[parseInt(target.id, 10)];
+      return c ?? {};
+    }
+    if (!state) return {};
+    if (target.scope === 'commander') return state.commander;
+    if (target.scope === 'minion') {
+      return state.minions.find((m) => m.id === target.id) ?? {};
+    }
+    return state.spells.find((s) => s.id === target.id) ?? {};
+  }
+
+  async function openPrintingPicker(target: PrintingPickerTarget): Promise<void> {
+    activePrintingTarget = target;
+    activePrintingList = [];
+    const modal = ensurePrintingModal();
+    const titleEl = byId('printing-modal-title');
+    const subEl = byId('printing-modal-sub');
+    const bodyEl = byId('printing-modal-body');
+    if (titleEl) titleEl.textContent = `Choose Art & Printing — ${target.cardName}`;
+    if (subEl) subEl.textContent = 'Loading printings from Scryfall...';
+    if (bodyEl) {
+      bodyEl.innerHTML = `<div class="col-span-full py-10 text-center text-xs text-[var(--muted-foreground)]">Fetching available sets and printings for ${esc(target.cardName)}...</div>`;
+    }
+    modal.classList.remove('hidden');
+
+    const printings = await fetchCardPrintingsForPicker(target.cardName);
+    if (signal.aborted || !activePrintingTarget || activePrintingTarget.cardName !== target.cardName) {
+      return;
+    }
+    activePrintingList = printings;
+    if (subEl) {
+      subEl.textContent =
+        printings.length > 0
+          ? `${printings.length} printing${printings.length === 1 ? '' : 's'} found · Hover to preview full card, click to apply.`
+          : 'No alternate printings could be loaded right now (Scryfall offline or card not found).';
+    }
+    if (!bodyEl) return;
+    if (printings.length === 0) {
+      bodyEl.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-[var(--muted-foreground)]">No alternate printings available offline. Try again when connected to Scryfall.</div>`;
+      return;
+    }
+
+    const cur = getCurrentTargetPrintingMeta(target);
+    bodyEl.innerHTML = printings
+      .map((p, idx) => {
+        const isCurrent =
+          (cur.scryfallId && p.scryfallId === cur.scryfallId) ||
+          (cur.set &&
+            cur.collectorNumber &&
+            p.set.toLowerCase() === cur.set.toLowerCase() &&
+            p.collectorNumber.toLowerCase() === cur.collectorNumber.toLowerCase());
+        const year = p.releasedAt ? p.releasedAt.slice(0, 4) : '';
+        const thumbSrc = p.artUrl || p.imageUrl || '';
+        return `<button type="button" data-select-printing="${idx}" data-card-preview="${esc(p.name)}" data-card-preview-img="${esc(p.imageUrl ?? thumbSrc)}"
+          class="text-left rounded-xl border ${isCurrent ? 'border-[var(--primary)] ring-1 ring-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--content)] hover:border-[var(--primary)] overflow-hidden cursor-pointer transition flex flex-col">
+          <div class="relative h-24 w-full bg-[var(--secondary)] overflow-hidden">
+            ${thumbSrc ? `<img src="${esc(thumbSrc)}" alt="${esc(p.name)} (${esc(p.set.toUpperCase())})" referrerpolicy="no-referrer" loading="lazy" class="w-full h-full object-cover" />` : ''}
+            ${isCurrent ? `<span class="absolute top-1.5 right-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)]">Current</span>` : ''}
+            <span class="absolute bottom-1.5 left-1.5 text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-black/75 text-white">${esc(p.set.toUpperCase())} #${esc(p.collectorNumber)}</span>
+          </div>
+          <div class="p-2 space-y-0.5 min-w-0">
+            <div class="text-xs font-semibold truncate">${esc(p.setName)}</div>
+            <div class="text-[11px] text-[var(--muted-foreground)] truncate">${year ? `${esc(year)} · ` : ''}${esc(p.artist || 'Unknown Artist')}</div>
+          </div>
+        </button>`;
+      })
+      .join('');
+  }
+
+  function applySelectedPrinting(idx: number): void {
+    const target = activePrintingTarget;
+    const printing = activePrintingList[idx];
+    if (!target || !printing) return;
+
+    const patchCard = (card: CardLike) => {
+      card.artUrl = printing.artUrl ?? card.artUrl ?? null;
+      card.imageUrl = printing.imageUrl ?? card.imageUrl ?? null;
+      card.set = printing.set;
+      card.setName = printing.setName;
+      card.collectorNumber = printing.collectorNumber;
+      card.scryfallId = printing.scryfallId;
+      card.artist = printing.artist;
+    };
+
+    // Clear stale name-only inlined cache so the chosen printing renders everywhere immediately
+    const lowerName = target.cardName.toLowerCase();
+    inlinedImages.delete(`art_crop:${lowerName}`);
+    inlinedImages.delete(`normal:${lowerName}`);
+
+    if (target.scope === 'review') {
+      const card = pendingParsedCards[parseInt(target.id, 10)];
+      if (card) patchCard(card);
+      closePrintingPicker();
+      renderReviewList();
+      return;
+    }
+
+    if (state) {
+      if (target.scope === 'commander') {
+        patchCard(state.commander);
+      } else if (target.scope === 'minion') {
+        const m = state.minions.find((x) => x.id === target.id);
+        if (m) patchCard(m);
+      } else if (target.scope === 'spell') {
+        const s = state.spells.find((x) => x.id === target.id);
+        if (s) patchCard(s);
+      }
+      if (
+        state.currentEvent?.featuredCard &&
+        state.currentEvent.featuredCard.name.toLowerCase() === lowerName
+      ) {
+        patchCard(state.currentEvent.featuredCard);
+      }
+      if (state.currentEvent?.spell && state.currentEvent.spell.name.toLowerCase() === lowerName) {
+        patchCard(state.currentEvent.spell);
+      }
+      persistCurrentReign();
+      closePrintingPicker();
+      renderAll();
+    } else {
+      closePrintingPicker();
+    }
+  }
 
   document.addEventListener(
     'mousemove',
@@ -3201,6 +3495,35 @@ Spells:
     (e) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+
+      if (target.closest('[data-close-printing-modal]')) {
+        closePrintingPicker();
+        return;
+      }
+
+      const openPrintBtn = target.closest<HTMLElement>('[data-open-printing]');
+      if (
+        openPrintBtn?.dataset.openPrinting &&
+        openPrintBtn.dataset.printingId !== undefined &&
+        openPrintBtn.dataset.printingName
+      ) {
+        e.stopPropagation();
+        void openPrintingPicker({
+          scope: openPrintBtn.dataset.openPrinting as PrintingPickerTarget['scope'],
+          id: openPrintBtn.dataset.printingId,
+          cardName: openPrintBtn.dataset.printingName,
+        });
+        return;
+      }
+
+      const selectPrintBtn = target.closest<HTMLElement>('[data-select-printing]');
+      if (selectPrintBtn?.dataset.selectPrinting !== undefined) {
+        const idx = parseInt(selectPrintBtn.dataset.selectPrinting, 10);
+        if (Number.isFinite(idx)) {
+          applySelectedPrinting(idx);
+        }
+        return;
+      }
 
       const loadSavedBtn = target.closest<HTMLElement>('[data-load-saved-deck]');
       if (loadSavedBtn?.dataset.loadSavedDeck) {

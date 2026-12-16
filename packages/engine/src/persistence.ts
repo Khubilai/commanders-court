@@ -2,6 +2,7 @@ import { deriveCardFunctionTags, resolveCastleWing } from './classifier.js';
 import { TRAITS } from './data/traits.js';
 import { buildSpellEvent } from './events/index.js';
 import { computeOpinion, getEffectiveStats } from './opinion.js';
+import { deriveCardThemeTags } from './themes.js';
 import { clamp, fmtSigned } from './utils.js';
 import type {
   CastleFlagValue,
@@ -10,6 +11,7 @@ import type {
   CoalitionFaction,
   Entity,
   GameState,
+  ManaColor,
   MinionRelation,
   PendingFollowUp,
   Plot,
@@ -77,6 +79,7 @@ function cloneEntity(ent: Entity): Entity {
     manaCost: ent.manaCost ?? null,
     cmc: typeof ent.cmc === 'number' && Number.isFinite(ent.cmc) ? ent.cmc : null,
     oracleText: typeof ent.oracleText === 'string' ? ent.oracleText : null,
+    flavorText: typeof ent.flavorText === 'string' ? ent.flavorText : null,
     keywords: Array.isArray(ent.keywords) ? ent.keywords.filter((k) => typeof k === 'string') : undefined,
     abilityTags: Array.isArray(ent.abilityTags) ? [...ent.abilityTags] : undefined,
     statArchetype: ent.statArchetype ?? null,
@@ -106,6 +109,11 @@ function cloneEntity(ent: Entity): Entity {
     role: ent.role ?? null,
     sideboarded: Boolean(ent.sideboarded),
     interactedThisTurn: Boolean(ent.interactedThisTurn),
+    set: typeof ent.set === 'string' ? ent.set : null,
+    setName: typeof ent.setName === 'string' ? ent.setName : null,
+    collectorNumber: typeof ent.collectorNumber === 'string' ? ent.collectorNumber : null,
+    scryfallId: typeof ent.scryfallId === 'string' ? ent.scryfallId : null,
+    artist: typeof ent.artist === 'string' ? ent.artist : null,
   };
 }
 
@@ -113,20 +121,39 @@ function cloneSpell(spell: SpellCard): SpellCard {
   const cat = spell.cat || 'sorcery';
   const types = String(spell.types || 'Spell');
   const name = String(spell.name);
+  const colors: ManaColor[] =
+    Array.isArray(spell.colors) && spell.colors.length > 0 ? [...spell.colors] : ['C'];
+  const oracleText = typeof spell.oracleText === 'string' ? spell.oracleText : null;
+  const flavorText = typeof spell.flavorText === 'string' ? spell.flavorText : null;
+  const keywords = Array.isArray(spell.keywords)
+    ? spell.keywords.filter((k) => typeof k === 'string')
+    : undefined;
   return {
     id: String(spell.id),
     name,
     cat,
-    colors: Array.isArray(spell.colors) && spell.colors.length > 0 ? [...spell.colors] : ['C'],
+    colors,
     types,
     artUrl: spell.artUrl ?? null,
     imageUrl: spell.imageUrl ?? null,
     manaCost: spell.manaCost ?? null,
+    cmc: typeof spell.cmc === 'number' && Number.isFinite(spell.cmc) ? spell.cmc : null,
+    oracleText,
+    flavorText,
+    keywords,
     timesCast: typeof spell.timesCast === 'number' && Number.isFinite(spell.timesCast) ? spell.timesCast : 0,
     wing: spell.wing ?? resolveCastleWing(cat, types, { name }),
     functionTags: Array.isArray(spell.functionTags)
       ? [...spell.functionTags]
-      : deriveCardFunctionTags(name, cat, types),
+      : deriveCardFunctionTags(name, cat, types, oracleText || ''),
+    themeTags: Array.isArray(spell.themeTags)
+      ? [...spell.themeTags]
+      : deriveCardThemeTags({ name, cat, types, oracleText, flavorText, keywords, colors }),
+    set: typeof spell.set === 'string' ? spell.set : null,
+    setName: typeof spell.setName === 'string' ? spell.setName : null,
+    collectorNumber: typeof spell.collectorNumber === 'string' ? spell.collectorNumber : null,
+    scryfallId: typeof spell.scryfallId === 'string' ? spell.scryfallId : null,
+    artist: typeof spell.artist === 'string' ? spell.artist : null,
   };
 }
 
