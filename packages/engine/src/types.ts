@@ -69,7 +69,7 @@ export interface PendingFollowUp {
 
 export type CourtRole = 'lieutenant' | 'jester' | 'clamp_volunteer' | null;
 
-export type MinionActionType = 'banter' | 'bribe' | 'spar' | 'scheme';
+export type MinionActionType = 'smooze' | 'flex' | 'scheme';
 
 export type ChronicleTone = 'neutral' | 'good' | 'warn' | 'bad';
 
