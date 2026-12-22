@@ -23,7 +23,7 @@ Players can play 4 preloaded decks or upload/paste any Commander decklist (Moxfi
 ---
 
 ## 3. Power & Toughness, Authority & Stress
-Every Commander and Creature uses its authentic Magic: The Gathering **Power and Toughness (`P/T`)** as its core stats (printed values from Scryfall / built-in staple DB, modified live by permanent and temporary traits):
+Every Commander and Creature uses its authentic Magic: The Gathering **Power and Toughness (`P/T`)** as its fundamental printed stats (from Scryfall / built-in staple DB), shifted only by **temporary** spell and event conditions:
 - **Power (`PWR`)** — Combat damage, courtyard brawling clout, and intimidation across the table
 - **Toughness (`TGH`)** — Resilience, surviving boardwipes, and shrugging off court drama
 
@@ -34,12 +34,11 @@ The Commander also tracks two vital gauges:
 ---
 
 ## 4. Trait System (Permanent & Temporary)
-- **Permanent Traits** (24+): Lifelong personality and physical traits (e.g., *Feeble* `-1/-1`, *Colossal* `+2/+2`, *Reckless* `+1/-1`, *Cautious* `-1/+2`, *Greedy*, *Generous*, *Perfectionist* `+1/+1`, *Chaotic* `+1/+0`, *Ambitious* `+1/+0`, *Loyal* `+0/+1`, *Swarm-Bonded* `+1/+1`). Each defines:
-  - Optional MTG-style Power/Toughness modifiers (or base P/T overrides)
+- **Permanent Traits** (24+): Lifelong personality and demeanor traits (e.g., *Reckless*, *Cautious*, *Greedy*, *Generous*, *Perfectionist*, *Chaotic*, *Ambitious*, *Loyal*, *Swarm-Bonded*) that shape chemistry, Stress, and event hooks without permanently altering printed P/T. Each defines:
   - Same-trait opinion bonus/penalty (e.g., two *Chaotic* cards love each other; two *Ambitious* cards compete for the Command Zone)
   - Cross-trait likes and clashes
   - General opinion modifier & Stress alignment tags
-- **Temporary Traits** (18+): Conditions with turn countdowns that come and go from events, actions, and stress breaks (e.g., *Summoning Sick* `-1/+0`, *Tapped Out* `-2/-1`, *Asking "Pay the {1}?"*, *Greaves Zoomies* `+2/+0`, *Skullclamped* `+1/-1`, *3/3 Elk* setting base P/T to `3/3`, *Drunk on Treasure* `+1/+0`, *Unbothered & Vibing* `+0/+1`).
+- **Temporary Traits** (18+): Conditions with turn countdowns that come and go from events, actions, and stress breaks—and can temporarily modify or override P/T (e.g., *Summoning Sick* `-1/+0`, *Tapped Out* `-2/-1`, *Asking "Pay the {1}?"*, *Greaves Zoomies* `+2/+0`, *Skullclamped* `+1/-1`, *3/3 Elk* setting base P/T to `3/3`, *Drunk on Treasure* `+1/+0`, *Unbothered & Vibing* `+0/+1`).
 
 ---
 

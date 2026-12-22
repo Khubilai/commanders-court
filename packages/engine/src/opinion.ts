@@ -37,14 +37,6 @@ export function getEffectiveStats(entity: Entity): EffectiveStats {
     if (overridden && overrideLabel) {
       sources.push({ label: `${overrideLabel} (Base P/T)`, delta: overriddenVal, kind: 'override' });
     }
-    for (const tid of entity.permTraits) {
-      const t = TRAITS[tid];
-      const delta = t?.stats?.[s.key];
-      if (delta) {
-        mod += delta;
-        sources.push({ label: t.name, delta, kind: 'mod' });
-      }
-    }
     for (const temp of entity.tempTraits) {
       const t = TRAITS[temp.id];
       const delta = t?.stats?.[s.key];

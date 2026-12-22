@@ -5,12 +5,16 @@ import { computeOpinion, computePairOpinion, getEffectiveStats, opinionMoodLabel
 import { createEntityFromCard } from '../src/simulation.js';
 
 describe('opinion and stats engine', () => {
-  it('computes effective Power & Toughness with zero-power safety, trait modifiers, and 3/3 Elk base overrides', () => {
+  it('keeps printed Power & Toughness immutable to permanent traits while applying temporary modifiers and 3/3 Elk overrides', () => {
     const birds = createEntityFromCard(classifyCard('Birds of Paradise'), 1);
     const before = getEffectiveStats(birds);
     expect(before.power.printed).toBe(0);
     expect(before.toughness.printed).toBe(1);
-    expect(before.power.sources.some((s) => s.label === 'Feeble')).toBe(true);
+    expect(before.power.total).toBe(0);
+    expect(before.toughness.total).toBe(1);
+    expect(before.power.mod).toBe(0);
+    expect(before.toughness.mod).toBe(0);
+    expect(before.power.sources.some((s) => s.label === 'Feeble')).toBe(false);
 
     addTempTrait(birds, 'greaves_zoomies', 3);
     const zoomed = getEffectiveStats(birds);
@@ -20,6 +24,8 @@ describe('opinion and stats engine', () => {
     const krenkoBefore = getEffectiveStats(krenko);
     expect(krenkoBefore.power.printed).toBe(3);
     expect(krenkoBefore.toughness.printed).toBe(3);
+    expect(krenkoBefore.power.total).toBe(3);
+    expect(krenkoBefore.toughness.total).toBe(3);
 
     addTempTrait(krenko, 'skullclamped', 3);
     const clamped = getEffectiveStats(krenko);

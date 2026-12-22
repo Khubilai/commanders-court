@@ -112,8 +112,8 @@ describe('zero-toughness Graveyard state-based actions', () => {
   it('triggers a Graveyard transition when performMinionAction pushes toughness to 0', () => {
     const state = makeCleanState();
     const elf = state.minions.find((m) => m.name === 'Llanowar Elves')!;
-    // 2/2 with feeble (-1/-1) = 1/1; sparring feeble applies tapped_out (-2/-1) -> 0 toughness
-    elf.baseStats = { power: 2, toughness: 2 };
+    // 1/1 with feeble: flexing a feeble minion applies tapped_out (-2/-1) -> 0 toughness
+    elf.baseStats = { power: 1, toughness: 1 };
     elf.permTraits = ['feeble'];
 
     const res = performMinionAction(state, elf.id, 'flex');
@@ -123,37 +123,33 @@ describe('zero-toughness Graveyard state-based actions', () => {
     expect(res!.message).toMatch(/Graveyard|Crypts/i);
   });
 
-  it('triggers a Graveyard transition when Custom Trait Editor drops toughness from >0 to <=0', () => {
+  it('keeps printed toughness intact when toggling permanent traits in the Custom Trait Editor', () => {
     const state = makeCleanState();
     const elf = state.minions.find((m) => m.name === 'Llanowar Elves')!;
     elf.baseStats = { power: 1, toughness: 1 };
     elf.permTraits = ['humble'];
-    addTempTrait(elf, 'greaves_zoomies', 3);
 
-    // Adding bloodthirsty (+2/-1) drops toughness 1 -> 0
     const added = togglePermanentTrait(state, elf.id, 'bloodthirsty');
     expect(added.ok).toBe(true);
-    expect(getRawEffectiveToughness(elf)).toBe(0);
-    expect(isInGraveyard(elf)).toBe(true);
-    expect(elf.tempTraits.map((t) => t.id)).toEqual(['in_the_graveyard']);
+    expect(getRawEffectiveToughness(elf)).toBe(1);
+    expect(isInGraveyard(elf)).toBe(false);
 
-    // Removing a +toughness trait (stoic +0/+2) when toughness drops 2 -> 0 also triggers Graveyard
     const artist = state.minions.find((m) => m.name === 'Blood Artist')!;
     artist.baseStats = { power: 0, toughness: 1 };
-    artist.permTraits = ['feeble', 'stoic']; // 1 - 1 + 2 = 2
+    artist.permTraits = ['feeble', 'stoic'];
     const removed = togglePermanentTrait(state, artist.id, 'stoic');
     expect(removed.ok).toBe(true);
-    expect(getRawEffectiveToughness(artist)).toBe(0);
-    expect(isInGraveyard(artist)).toBe(true);
+    expect(getRawEffectiveToughness(artist)).toBe(1);
+    expect(isInGraveyard(artist)).toBe(false);
   });
 
-  it('guards against infinite death loops for 0/0 printed creatures, -1 perm-trait 1/1s, and Graveyard minions', () => {
+  it('guards against infinite death loops for 0/0 printed creatures and Graveyard minions', () => {
     const state = makeCleanState();
     const prospector = state.minions.find((m) => m.name === 'Skirk Prospector')!;
     const student = state.minions.find((m) => m.name === 'Sakashima\'s Student')!;
 
-    // Both start with raw effective toughness <= 0 before any temp modifier
-    expect(getRawEffectiveToughness(prospector)).toBeLessThanOrEqual(0);
+    // Printed 1/1 keeps its printed toughness; printed 0/0 starts at 0 before any temp modifier
+    expect(getRawEffectiveToughness(prospector)).toBe(1);
     expect(getRawEffectiveToughness(student)).toBeLessThanOrEqual(0);
 
     // State-based check without a temp debuff must NOT spuriously kill them

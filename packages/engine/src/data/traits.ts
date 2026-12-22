@@ -6,10 +6,9 @@ export const STAT_DEFS: readonly StatDef[] = [
 ];
 
 export const TRAITS: Record<string, TraitDef> = {
-  // --- PERMANENT TRAITS ---
+  // --- PERMANENT TRAITS (Personality, chemistry & event hooks; never permanently alter printed P/T) ---
   reckless: {
     id: 'reckless', name: 'Reckless', kind: 'permanent', icon: '🔥',
-    stats: { power: 1, toughness: -1 },
     sameOpinion: 16, likes: { chaotic: 15, bloodthirsty: 12, feral: 10 }, dislikes: { cautious: -22, perfectionist: -15 },
     general: 0,
     stressFit: ['bold', 'chaotic'], stressClash: ['cautious'],
@@ -17,7 +16,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   cautious: {
     id: 'cautious', name: 'Cautious', kind: 'permanent', icon: '🛡',
-    stats: { power: -1, toughness: 2 },
     sameOpinion: 14, likes: { stoic: 14, perfectionist: 12 }, dislikes: { reckless: -22, chaotic: -18 },
     general: 0,
     stressFit: ['cautious'], stressClash: ['bold', 'chaotic'],
@@ -39,7 +37,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   ambitious: {
     id: 'ambitious', name: 'Ambitious', kind: 'permanent', icon: '♛',
-    stats: { power: 1 },
     sameOpinion: -24, likes: { scheming: 10 }, dislikes: { humble: -12, feeble: -10 },
     general: -5,
     stressFit: ['ambitious', 'bold'], stressClash: ['humble'],
@@ -47,7 +44,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   loyal: {
     id: 'loyal', name: 'Loyal', kind: 'permanent', icon: '🤝',
-    stats: { toughness: 1 },
     sameOpinion: 18, likes: { honest: 16, generous: 16, pious: 10 }, dislikes: { scheming: -25, sadistic: -18 },
     general: 10,
     stressFit: ['loyal', 'honest'], stressClash: ['scheming', 'cruel'],
@@ -69,7 +65,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   chaotic: {
     id: 'chaotic', name: 'Chaotic', kind: 'permanent', icon: '🎲',
-    stats: { power: 1 },
     sameOpinion: 22, likes: { reckless: 16, dramatic: 14, feral: 12 }, dislikes: { perfectionist: -25, stoic: -20, cautious: -16 },
     general: 0,
     stressFit: ['chaotic', 'bold'], stressClash: ['cautious', 'lawful'],
@@ -77,7 +72,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   perfectionist: {
     id: 'perfectionist', name: 'Perfectionist', kind: 'permanent', icon: '✦',
-    stats: { power: 1, toughness: 1 },
     sameOpinion: 14, likes: { cautious: 12, stoic: 12, pious: 10 }, dislikes: { chaotic: -25, feral: -20, reckless: -16 },
     general: -3,
     stressFit: ['lawful', 'cautious'], stressClash: ['chaotic'],
@@ -85,7 +79,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   bloodthirsty: {
     id: 'bloodthirsty', name: 'Bloodthirsty', kind: 'permanent', icon: '⚔',
-    stats: { power: 2, toughness: -1 },
     sameOpinion: 15, likes: { sadistic: 16, reckless: 14, feral: 12 }, dislikes: { pacifist: -30, humble: -10 },
     general: -8,
     stressFit: ['bold', 'cruel'], stressClash: ['generous', 'cautious'],
@@ -93,7 +86,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   pacifist: {
     id: 'pacifist', name: 'Pacifist', kind: 'permanent', icon: '🕊',
-    stats: { power: -2, toughness: 2 },
     sameOpinion: 20, likes: { generous: 18, humble: 14, pious: 12 }, dislikes: { bloodthirsty: -30, sadistic: -30, reckless: -14 },
     general: 8,
     stressFit: ['generous', 'cautious'], stressClash: ['bold', 'cruel'],
@@ -101,7 +93,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   sadistic: {
     id: 'sadistic', name: 'Sadistic', kind: 'permanent', icon: '🩸',
-    stats: { power: 1 },
     sameOpinion: 10, likes: { bloodthirsty: 16, scheming: 10 }, dislikes: { generous: -26, pious: -26, pacifist: -28 },
     general: -12,
     stressFit: ['cruel'], stressClash: ['generous'],
@@ -109,7 +100,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   pious: {
     id: 'pious', name: 'Pious', kind: 'permanent', icon: '☀',
-    stats: { toughness: 1 },
     sameOpinion: 18, likes: { honest: 14, loyal: 12, perfectionist: 10 }, dislikes: { sadistic: -28, greedy: -16, feral: -14 },
     general: 4,
     stressFit: ['lawful', 'honest'], stressClash: ['cruel', 'greedy'],
@@ -117,7 +107,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   stoic: {
     id: 'stoic', name: 'Stoic', kind: 'permanent', icon: '🗿',
-    stats: { toughness: 2 },
     sameOpinion: 16, likes: { cautious: 14, perfectionist: 12 }, dislikes: { dramatic: -24, chaotic: -20 },
     general: 0,
     stressFit: ['cautious'], stressClash: ['chaotic'],
@@ -139,7 +128,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   arrogant: {
     id: 'arrogant', name: 'Arrogant', kind: 'permanent', icon: '👁',
-    stats: { power: 1, toughness: -1 },
     sameOpinion: -22, likes: { dramatic: 10, perfectionist: 10 }, dislikes: { humble: -12, feeble: -12 },
     general: -10,
     stressFit: ['ambitious'], stressClash: ['humble'],
@@ -147,7 +135,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   feeble: {
     id: 'feeble', name: 'Feeble', kind: 'permanent', icon: '🥀',
-    stats: { power: -1, toughness: -1 },
     sameOpinion: 14, likes: { pacifist: 14, generous: 12 }, dislikes: { bloodthirsty: -16 },
     general: 0,
     stressFit: ['cautious'], stressClash: ['bold'],
@@ -155,7 +142,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   colossal: {
     id: 'colossal', name: 'Colossal', kind: 'permanent', icon: '⛰',
-    stats: { power: 2, toughness: 2 },
     sameOpinion: 12, likes: { bloodthirsty: 10, stoic: 10 }, dislikes: { tiny: -8 },
     general: 2,
     stressFit: ['bold'], stressClash: ['scheming'],
@@ -163,7 +149,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   tiny: {
     id: 'tiny', name: 'Tiny', kind: 'permanent', icon: '🐁',
-    stats: { power: -1, toughness: -1 },
     sameOpinion: 18, likes: { hive_minded: 14, chaotic: 10 }, dislikes: { colossal: -10 },
     general: 4,
     stressFit: ['scheming', 'cautious'], stressClash: [],
@@ -171,7 +156,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   feral: {
     id: 'feral', name: 'Feral', kind: 'permanent', icon: '🐾',
-    stats: { power: 2, toughness: -1 },
     sameOpinion: 18, likes: { chaotic: 14, bloodthirsty: 12, reckless: 10 }, dislikes: { perfectionist: -20, pious: -14 },
     general: -6,
     stressFit: ['chaotic', 'bold'], stressClash: ['lawful'],
@@ -179,7 +163,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   undying: {
     id: 'undying', name: 'Undying', kind: 'permanent', icon: '💀',
-    stats: { toughness: 1 },
     sameOpinion: 16, likes: { sadistic: 10, stoic: 10 }, dislikes: { pious: -14 },
     general: -4,
     stressFit: [], stressClash: [],
@@ -187,7 +170,6 @@ export const TRAITS: Record<string, TraitDef> = {
   },
   hive_minded: {
     id: 'hive_minded', name: 'Swarm-Bonded', kind: 'permanent', icon: '🐝',
-    stats: { power: 1, toughness: 1 },
     sameOpinion: 26, likes: { loyal: 14, tiny: 12 }, dislikes: { arrogant: -18 },
     general: 4,
     stressFit: ['loyal'], stressClash: ['ambitious'],
