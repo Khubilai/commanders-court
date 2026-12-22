@@ -1,6 +1,5 @@
 import { areOppositeTraits } from './classifier.js';
 import { TRAITS } from './data/traits.js';
-import { checkZeroToughnessDeaths, getRawEffectiveToughness } from './graveyard.js';
 import { clamp } from './utils.js';
 import type { ChronicleTone, Entity, GameState, ToggleTraitResult } from './types.js';
 
@@ -46,18 +45,9 @@ export function togglePermanentTrait(
 
   const existingIdx = entity.permTraits.indexOf(traitId);
   if (existingIdx !== -1) {
-    const beforeToughness = getRawEffectiveToughness(entity);
     entity.permTraits.splice(existingIdx, 1);
     const message = `Custom traits: ${entity.name} shed the ${trait.name} trait.`;
     logChronicle(state, message, 'neutral');
-    if (
-      trait.stats?.toughness !== undefined &&
-      trait.stats.toughness > 0 &&
-      beforeToughness > 0 &&
-      getRawEffectiveToughness(entity) <= 0
-    ) {
-      checkZeroToughnessDeaths(state, { newlyPenalizedEntityIds: [entity.id] });
-    }
     return {
       ok: true,
       action: 'removed',
@@ -87,18 +77,9 @@ export function togglePermanentTrait(
     };
   }
 
-  const beforeToughness = getRawEffectiveToughness(entity);
   entity.permTraits.push(traitId);
   const message = `Custom traits: ${entity.name} is now ${trait.name}!`;
   logChronicle(state, message, 'neutral');
-  if (
-    trait.stats?.toughness !== undefined &&
-    trait.stats.toughness < 0 &&
-    beforeToughness > 0 &&
-    getRawEffectiveToughness(entity) <= 0
-  ) {
-    checkZeroToughnessDeaths(state, { newlyPenalizedEntityIds: [entity.id] });
-  }
   return {
     ok: true,
     action: 'added',

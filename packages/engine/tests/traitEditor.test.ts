@@ -8,7 +8,7 @@ import { computeOpinion, getEffectiveStats } from '../src/opinion.js';
 import { loadPresetDeckState } from '../src/simulation.js';
 
 describe('custom permanent trait editor', () => {
-  it('adds and removes permanent traits on both Commander and minions and updates stats/opinions live', () => {
+  it('adds and removes permanent traits on both Commander and minions, updating opinions without changing printed P/T', () => {
     const state = loadPresetDeckState('krenko')!;
     const minion = state.minions[0];
 
@@ -17,9 +17,10 @@ describe('custom permanent trait editor', () => {
     minion.permTraits = ['humble'];
 
     const beforeStats = getEffectiveStats(minion);
+    const beforeCmdrStats = getEffectiveStats(state.commander);
     const beforeOpinion = computeOpinion(minion, state.commander, state).score;
 
-    // Make minion Bloodthirsty (+2 power, -1 toughness, likes Reckless +14)
+    // Make minion Bloodthirsty (likes Reckless +14, does NOT permanently change P/T)
     const addRes = togglePermanentTrait(state, minion.id, 'bloodthirsty');
     expect(addRes.ok).toBe(true);
     expect(addRes.action).toBe('added');
@@ -27,14 +28,17 @@ describe('custom permanent trait editor', () => {
 
     const afterStats = getEffectiveStats(minion);
     const afterOpinion = computeOpinion(minion, state.commander, state).score;
-    expect(afterStats.power.total).toBe(beforeStats.power.total + 2);
+    expect(afterStats.power.total).toBe(beforeStats.power.total);
+    expect(afterStats.toughness.total).toBe(beforeStats.toughness.total);
     expect(afterOpinion).toBeGreaterThan(beforeOpinion);
 
-    // Toggle Commander trait using 'commander' target
-    const cmdrAdd = togglePermanentTrait(state, 'commander', 'generous');
+    // Toggle Commander trait using 'commander' target — Commander P/T stays fundamental
+    const cmdrAdd = togglePermanentTrait(state, 'commander', 'colossal');
     expect(cmdrAdd.ok).toBe(true);
     expect(cmdrAdd.action).toBe('added');
-    expect(state.commander.permTraits).toContain('generous');
+    expect(state.commander.permTraits).toContain('colossal');
+    expect(getEffectiveStats(state.commander).power.total).toBe(beforeCmdrStats.power.total);
+    expect(getEffectiveStats(state.commander).toughness.total).toBe(beforeCmdrStats.toughness.total);
 
     // Removing the trait works and restores state
     const removeRes = togglePermanentTrait(state, minion.id, 'bloodthirsty');
