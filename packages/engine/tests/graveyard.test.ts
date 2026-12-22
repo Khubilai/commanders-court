@@ -116,7 +116,7 @@ describe('zero-toughness Graveyard state-based actions', () => {
     elf.baseStats = { power: 2, toughness: 2 };
     elf.permTraits = ['feeble'];
 
-    const res = performMinionAction(state, elf.id, 'spar');
+    const res = performMinionAction(state, elf.id, 'flex');
     expect(res).not.toBeNull();
     expect(isInGraveyard(elf)).toBe(true);
     expect(elf.tempTraits.map((t) => t.id)).toEqual(['in_the_graveyard']);

@@ -745,7 +745,10 @@ export function mountLegacyCourt(): () => void {
     const spellCountEl = byId('stat-spell-count');
     if (spellCountEl) spellCountEl.textContent = `${state.spells.length}`;
     const apEl = byId('stat-ap');
-    if (apEl) apEl.textContent = `${state.ap} / ${state.maxAp}`;
+    if (apEl) {
+      apEl.textContent = state.ap > 0 ? 'Ready' : 'Used';
+      apEl.style.color = state.ap > 0 ? 'var(--primary)' : 'var(--muted-foreground)';
+    }
     const chronEl = byId('chronicle-count');
     if (chronEl) chronEl.textContent = String(state.chronicle.length);
     const sbCountEl = byId('spellbook-count');
@@ -963,8 +966,8 @@ export function mountLegacyCourt(): () => void {
                 <button type="button" data-open-minion="${b.id}" data-card-preview="${esc(b.name)}" class="font-semibold hover:underline cursor-pointer">${esc(b.name)}</button>
               </div>
               <div class="flex items-center gap-1.5">
-                <button type="button" data-mediate-pair="${a.id}::${b.id}" ${canAct ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🕊️ Mediate (1 AP)</button>
-                <button type="button" data-stoke-pair="${a.id}::${b.id}" ${canAct ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke (1 AP)</button>
+                <button type="button" data-mediate-pair="${a.id}::${b.id}" ${canAct ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🕊️ Mediate</button>
+                <button type="button" data-stoke-pair="${a.id}::${b.id}" ${canAct ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--card)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke</button>
               </div>
             </div>`;
           })
@@ -1011,7 +1014,7 @@ export function mountLegacyCourt(): () => void {
     const container = byId('event-card');
     if (!container) return;
     if (!ev) {
-      container.innerHTML = `<div class="p-5 text-xs text-[var(--muted-foreground)]">Click "Draw Spell & Next Turn" to trigger an event.</div>`;
+      container.innerHTML = `<div class="p-5 text-xs text-[var(--muted-foreground)]">Click "Next Turn" to draw the next event.</div>`;
       return;
     }
 
@@ -1060,13 +1063,17 @@ export function mountLegacyCourt(): () => void {
           : ev.source === 'creature'
             ? 'Creature Event Resolved'
             : 'Event Resolved';
+      const nextHint =
+        state.ap > 0
+          ? 'Optional: make 1 Commander move before advancing, or jump straight to the next event.'
+          : 'Ready for the next event!';
       bodyFooter = `<div class="rounded-xl border border-[var(--border)] bg-[var(--content)] p-4 space-y-3 fade-in">
         <div class="text-xs font-semibold uppercase tracking-wider" style="color:var(--success)">${resolvedLabel}</div>
         <p class="text-sm leading-relaxed">${formatRichText(state.eventOutcomeText)}</p>
         <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--card-border)]">
-          <span class="text-xs text-[var(--muted-foreground)]">Spend your remaining Actions (${state.ap} AP) on minions, or advance the turn!</span>
+          <span class="text-xs text-[var(--muted-foreground)]">${nextHint}</span>
           <button id="btn-event-next-turn" type="button" class="text-xs font-semibold px-3.5 py-2 rounded-lg bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer hover:opacity-90">
-            Draw Next Event &amp; Advance Turn →
+            Next Turn →
           </button>
         </div>
       </div>`;
@@ -1510,8 +1517,8 @@ export function mountLegacyCourt(): () => void {
                     <span class="font-mono font-semibold" style="color:var(--error)">${fmtSigned(pScore)}</span>
                   </div>
                   <div class="flex items-center gap-1.5">
-                    <button type="button" data-mediate-pair="${m.id}::${rival.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🕊️ Mediate (1 AP)</button>
-                    <button type="button" data-stoke-pair="${m.id}::${rival.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke (1 AP)</button>
+                    <button type="button" data-mediate-pair="${m.id}::${rival.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🕊️ Mediate</button>
+                    <button type="button" data-stoke-pair="${m.id}::${rival.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke</button>
                   </div>
                 </div>`;
               })
@@ -1544,7 +1551,7 @@ export function mountLegacyCourt(): () => void {
           ${
             !worstAlreadyRival
               ? `<div class="flex items-center gap-1.5 pt-1">
-                  <button type="button" data-stoke-pair="${m.id}::${worst.peer.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke Rivalry (1 AP)</button>
+                  <button type="button" data-stoke-pair="${m.id}::${worst.peer.id}" ${canMediateOrStoke ? '' : 'disabled'} class="text-xs px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)] hover:border-[var(--primary)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed">🔥 Stoke Rivalry</button>
                 </div>`
               : ''
           }
@@ -1556,13 +1563,15 @@ export function mountLegacyCourt(): () => void {
     }
 
     const modalAp = byId('minion-modal-ap');
-    if (modalAp) modalAp.textContent = `${state.ap} / ${state.maxAp} AP left this turn`;
+    if (modalAp) {
+      modalAp.textContent =
+        state.ap > 0 ? '1 optional move ready this turn' : 'Commander move used this turn';
+    }
     const canAct = state.ap > 0 && !m.sideboarded;
     const actions: Array<{ id: MinionActionType; label: string; stat: string; hint: string }> = [
-      { id: 'banter', label: 'Banter', stat: 'Social', hint: 'Jokes & table talk' },
-      { id: 'bribe', label: 'Bribe', stat: 'Treasure', hint: 'Toss shiny tokens' },
-      { id: 'spar', label: 'Spar', stat: 'P/T Brawl', hint: 'Flex your stats' },
-      { id: 'scheme', label: 'Gossip', stat: 'Intrigue', hint: 'Rumors & foil plots' },
+      { id: 'smooze', label: 'Smooze', stat: 'Charm & Favors', hint: 'Banter, gifts & loyalty' },
+      { id: 'flex', label: 'Flex', stat: 'Duel & Discipline', hint: 'P/T brawl & Authority' },
+      { id: 'scheme', label: 'Scheme', stat: 'Gossip & Intrigue', hint: 'Rumors & foil plots' },
     ];
     const actionsEl = byId('minion-modal-actions');
     if (actionsEl) {

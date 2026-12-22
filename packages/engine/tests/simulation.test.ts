@@ -48,23 +48,27 @@ describe('simulation engine', () => {
     expect(roleRes).not.toBeNull();
     expect(minion.role).toBe('jester');
 
-    const actionRes = performMinionAction(state, minion.id, 'banter');
-    expect(actionRes).not.toBeNull();
+    expect(state.maxAp).toBe(1);
     expect(state.ap).toBe(1);
 
-    const rallyRes = rallyThe99(state);
-    expect(rallyRes).not.toBeNull();
+    const actionRes = performMinionAction(state, minion.id, 'smooze');
+    expect(actionRes).not.toBeNull();
     expect(state.ap).toBe(0);
 
-    // Out of AP should refuse further actions
+    // Out of optional move should refuse further actions until next turn
+    expect(rallyThe99(state)).toBeNull();
     expect(deStressCommander(state)).toBeNull();
 
-    // Advance turn resets AP, increments turn, and draws a fresh event
+    // Advance turn resets optional move, increments turn, and draws a fresh event
     advanceTurn(state);
     expect(state.turn).toBe(2);
     expect(state.ap).toBe(state.maxAp);
     expect(state.eventResolved).toBe(false);
     expect(state.currentEvent).not.toBeNull();
+
+    const rallyRes = rallyThe99(state);
+    expect(rallyRes).not.toBeNull();
+    expect(state.ap).toBe(0);
 
     // Sideboard and move-to-spellbook work cleanly
     toggleSideboard(state, minion.id);

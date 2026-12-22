@@ -126,8 +126,8 @@ export function createInitialState(
     turn: 1,
     authority: 72,
     stress: 10,
-    ap: 2,
-    maxAp: 2,
+    ap: 1,
+    maxAp: 1,
     commander,
     minions,
     spells: spells.map((s, i) => ({
@@ -601,13 +601,24 @@ export function performMinionAction(
   let msg = '';
   let tone: ActionResult['tone'] = 'neutral';
 
-  if (actionType === 'banter') {
+  if (actionType === 'smooze') {
     const socialBonus =
       (cHas('dramatic') || cHas('generous') || cHas('honest') || cHas('inspiring_aura') ? 2 : 0) -
       (cHas('arrogant') || cHas('rhystic_cursed') ? 2 : 0);
     const roll = cStats.toughness.total + socialBonus + Math.floor(Math.random() * 5);
 
-    if (mAb('haste') && !mHas('stoic')) {
+    if (mAb('tax_stax')) {
+      addMemory(m, 'Paid my mandatory toll on time', 16, 4);
+      state.authority = clamp(state.authority + 3, 0, 100);
+      msg = `${m.name} doesn't even treat your Treasury gift as flattery—they stamp it "LEGAL {1} TOLL PAID" and give you an approving nod. (+16 Opinion, +3 Authority)`;
+      tone = 'good';
+    } else if (mAb('mana_dork') || mAb('treasure_maker')) {
+      const gain = mAb('treasure_maker') ? 24 : 16;
+      addMemory(m, 'Negotiated a sharp Treasury exchange rate', gain, 5);
+      addTempTrait(m, 'drunk_on_treasure', 3);
+      msg = `${m.name} weighs your Treasure pouch with professional scrutiny, critiques your mana-to-gold exchange rate, and negotiates an extra {1} tip before grinning widely. (+${gain} Opinion)`;
+      tone = 'good';
+    } else if (mAb('haste') && !mHas('stoic')) {
       addMemory(m, 'Speed-ran banter with Commander', 16, 4);
       state.stress = clamp(state.stress - 5, 0, 100);
       msg = `Because ${m.name} has Haste, they interrupt your punchline halfway through, finish the joke faster, and already sprint off toward Combat! (+16 Opinion, -5 Stress)`;
@@ -622,11 +633,24 @@ export function performMinionAction(
       const gain = 18;
       addMemory(m, 'Grand Library trivia & dramatic banter', gain, 5);
       state.stress = clamp(state.stress - 7, 0, 100);
-      msg = `${m.name} turns casual small talk into ${
+      msg = `${m.name} turns casual charm into ${
         mAb('card_draw')
           ? 'a lively Grand Library trivia duel over arcane scrolls'
           : 'a grand theatrical entrance with bonus value triggers'
       }. Both of you leave grinning! (+${gain} Opinion, -7 Stress)`;
+      tone = 'good';
+    } else if ((mHas('honest') || mHas('pious')) && (cHas('greedy') || cHas('scheming') || cHas('drunk_on_treasure'))) {
+      addMemory(m, 'Tried to smooth-talk & bribe me!', -18, 5);
+      state.stress = clamp(state.stress + 6, 0, 100);
+      msg = `You try to sweeten the deal for ${m.name} with two shiny Treasure tokens. Because they are ${
+        mHas('honest') ? 'Honest' : 'Pious'
+      }, they loudly denounce your slick favors in front of the entire deck! (-18 Opinion, +6 Stress)`;
+      tone = 'bad';
+    } else if (mHas('greedy') || mHas('scheming')) {
+      const gain = mHas('greedy') ? 26 : 18;
+      addMemory(m, 'Generous Treasure "bonus"', gain, 5);
+      addTempTrait(m, 'drunk_on_treasure', 3);
+      msg = `You toss a jingling sack of Treasure tokens to ${m.name} with a wink. Their eyes literally turn into golden mana pips. "Now THIS is leadership!" (+${gain} Opinion)`;
       tone = 'good';
     } else if (mHas('stoic') && roll < 7) {
       addMemory(m, 'Annoying small talk', -10, 4);
@@ -634,52 +658,16 @@ export function performMinionAction(
       tone = 'warn';
     } else if (roll >= 5 || mHas('dramatic') || mHas('generous') || mHas('humble')) {
       const gain = mHas('dramatic') || mHas('humble') ? 20 : 15;
-      addMemory(m, 'Great banter with Commander', gain, 5);
+      addMemory(m, 'Great banter & favors with Commander', gain, 5);
       state.stress = clamp(state.stress - 6, 0, 100);
-      msg = `You swap outrageous stories about countering blue players with ${m.name}. They snort-laugh so hard they almost tap themselves! (+${gain} Opinion, -6 Stress)`;
+      msg = `You pour fresh mana cider and swap outrageous stories about countering blue players with ${m.name}. They snort-laugh so hard they almost tap themselves! (+${gain} Opinion, -6 Stress)`;
       tone = 'good';
     } else {
       addMemory(m, 'Awkward pep talk', -8, 3);
       msg = `You accidentally forget ${m.name}'s creature type mid-compliment. Awkward silence fills the corridor. (-8 Opinion)`;
       tone = 'warn';
     }
-  } else if (actionType === 'bribe') {
-    if (mHas('honest') || mHas('pious')) {
-      addMemory(m, 'Tried to bribe me!', -20, 5);
-      state.stress = clamp(state.stress + 8, 0, 100);
-      msg = `You discreetly slide two shiny Treasure tokens toward ${m.name}. Because they are ${
-        mHas('honest') ? 'Honest' : 'Pious'
-      }, they loudly denounce you in front of the entire deck! (-20 Opinion, +8 Stress)`;
-      tone = 'bad';
-    } else if (mAb('tax_stax')) {
-      addMemory(m, 'Paid my mandatory toll on time', 16, 4);
-      state.authority = clamp(state.authority + 3, 0, 100);
-      msg = `${m.name} doesn't even treat your Treasury gift as a bribe—they stamp it "LEGAL {1} TOLL PAID" and give you an approving nod. (+16 Opinion, +3 Authority)`;
-      tone = 'good';
-    } else if (mAb('mana_dork') || mAb('treasure_maker')) {
-      const gain = mAb('treasure_maker') ? 24 : 16;
-      addMemory(m, 'Negotiated a sharp Treasury exchange rate', gain, 5);
-      addTempTrait(m, 'drunk_on_treasure', 3);
-      msg = `${m.name} weighs your Treasure pouch with professional scrutiny, critiques your mana-to-gold exchange rate, and negotiates an extra {1} tip before grinning widely. (+${gain} Opinion)`;
-      tone = 'good';
-    } else if (
-      mHas('greedy') ||
-      mHas('scheming') ||
-      cHas('greedy') ||
-      cHas('drunk_on_treasure') ||
-      cStats.power.total + cStats.toughness.total >= 8
-    ) {
-      const gain = mHas('greedy') ? 26 : 18;
-      addMemory(m, 'Generous Treasure "bonus"', gain, 5);
-      addTempTrait(m, 'drunk_on_treasure', 3);
-      msg = `You toss a jingling sack of Treasure tokens to ${m.name}. Their eyes literally turn into golden mana pips. "Now THIS is leadership!" (+${gain} Opinion)`;
-      tone = 'good';
-    } else {
-      addMemory(m, 'Small Treasure gift', 10, 4);
-      msg = `${m.name} accepts your shiny mana rock politely. "Thanks, boss. I'll buy a nicer sleeve." (+10 Opinion)`;
-      tone = 'good';
-    }
-  } else if (actionType === 'spar') {
+  } else if (actionType === 'flex') {
     if (mAb('deathtouch')) {
       addMemory(m, 'Respected my deadly edge in a spar!', 16, 5);
       state.stress = clamp(state.stress + 6, 0, 100);

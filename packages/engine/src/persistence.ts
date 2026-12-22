@@ -337,7 +337,7 @@ export function deserializeGameState(raw: unknown): DeserializedCampaign | null 
         .map((c) => ({ turn: c.turn, text: c.text, tone: c.tone }))
     : [];
 
-  const maxAp = typeof raw.maxAp === 'number' && Number.isFinite(raw.maxAp) && raw.maxAp >= 1 ? raw.maxAp : 2;
+  const maxAp = 1;
   const ap = typeof raw.ap === 'number' && Number.isFinite(raw.ap) ? clamp(raw.ap, 0, maxAp) : maxAp;
 
   const relations: MinionRelation[] = Array.isArray(raw.relations)

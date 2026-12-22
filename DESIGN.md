@@ -59,9 +59,9 @@ Minions also hold **trait-driven opinions of each other**, powering autonomous b
 ---
 
 ## 6. Turn Loop & Living World
-Each turn the player has **2 Action Points (AP)** plus an active **Spell Event**:
-- **Resolve the Spell Event**: Signature events for iconic Commander staples + procedural archetype events for any spell in Magic, featuring trait- and P/T-unlocked bonus choices.
-- **Interact Directly**: `Banter` (Social), `Bribe` (Treasure), `Spar` (P/T Brawl), `Gossip` (Intrigue), assign Court Offices, bench hostile minions to the Sideboard, or use Commander self-actions (*Rally the 99*, *De-Stress*).
+Each turn centers on **1 active Event** plus **1 optional Commander move**:
+- **Resolve the Event**: Signature events for iconic Commander staples, creature drama, and procedural wing/archetype events for any spell in Magic, featuring trait- and P/T-unlocked bonus choices.
+- **Optional Commander Move**: `Smooze` (Charm & Favors), `Flex` (Duel & Discipline), `Scheme` (Gossip & Intrigue), Mediate/Stoke a rivalry, or Commander self-actions (*Rally the 99*, *De-Stress*)—plus free Court Office assignments and Sideboard benching.
 - **Advance Turn Tick**: Temporary traits and memories decay, Court Offices trigger passive effects, minions autonomously bond or feud, devoted minions bring gifts, and hostile minions (`<= -35` opinion) hatch and advance mutiny plots.
 
 ---

@@ -20,7 +20,7 @@ describe('campaign persistence and chronicle export', () => {
     const state = loadPresetDeckState('atraxa')!;
     const minion = state.minions[0];
     assignRole(state, minion.id, 'lieutenant');
-    performMinionAction(state, minion.id, 'banter');
+    performMinionAction(state, minion.id, 'smooze');
     advanceTurn(state);
 
     const beforeOpinion = computeOpinion(minion, state.commander, state).score;

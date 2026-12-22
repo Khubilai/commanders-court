@@ -277,14 +277,14 @@ describe('Ability- & Stat-Aware Interactions, Offices, Casting & Bonus Choices (
     const taxEntity = state.minions.find((m) => m.name === 'Thalia, Tax Inspector')!;
     taxEntity.permTraits = ['ambitious'];
 
-    const sparDeathtouch = performMinionAction(state, state.minions[0].id, 'spar')!;
-    expect(sparDeathtouch.message).toContain('Deathtouch');
+    const flexDeathtouch = performMinionAction(state, state.minions[0].id, 'flex')!;
+    expect(flexDeathtouch.message).toContain('Deathtouch');
 
-    const sparFlyer = performMinionAction(state, state.minions[1].id, 'spar')!;
-    expect(sparFlyer.message).toContain('rafters');
+    const flexFlyer = performMinionAction(state, state.minions[1].id, 'flex')!;
+    expect(flexFlyer.message).toContain('rafters');
 
-    const sparWall = performMinionAction(state, state.minions[2].id, 'spar')!;
-    expect(sparWall.message).toContain('Defender');
+    const flexWall = performMinionAction(state, state.minions[2].id, 'flex')!;
+    expect(flexWall.message).toContain('Defender');
 
     const schemeHexproof = performMinionAction(state, state.minions[3].id, 'scheme')!;
     expect(schemeHexproof.message).toContain('Hexproof');
@@ -292,14 +292,14 @@ describe('Ability- & Stat-Aware Interactions, Offices, Casting & Bonus Choices (
     const schemeWard = performMinionAction(state, state.minions[4].id, 'scheme')!;
     expect(schemeWard.message).toContain('Ward');
 
-    const banterHaste = performMinionAction(state, state.minions[5].id, 'banter')!;
-    expect(banterHaste.message).toContain('Haste');
+    const smoozeHaste = performMinionAction(state, state.minions[5].id, 'smooze')!;
+    expect(smoozeHaste.message).toContain('Haste');
 
-    const bribeTax = performMinionAction(state, taxEntity.id, 'bribe')!;
-    expect(bribeTax.message).toContain('TOLL PAID');
+    const smoozeTax = performMinionAction(state, taxEntity.id, 'smooze')!;
+    expect(smoozeTax.message).toContain('TOLL PAID');
 
-    const sparIndestructible = performMinionAction(state, state.minions[7].id, 'spar')!;
-    expect(sparIndestructible.message).toContain('Indestructible');
+    const flexIndestructible = performMinionAction(state, state.minions[7].id, 'flex')!;
+    expect(flexIndestructible.message).toContain('Indestructible');
   });
 
   it('tailors Court Office reactions & opinion deltas for Skullclamp Volunteer, Lieutenant, and Jester', () => {
